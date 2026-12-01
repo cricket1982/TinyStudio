@@ -45,7 +45,7 @@ class MixModule(s: StudioView) : Module(s) {
         s.fill.color = if (pk > .98f) Theme.red else if (pk > .7f) 0xFFF5E663.toInt() else Theme.green
         c.drawRect(m.left, m.bottom - (pk / 1.2f) * m.height(), m.right, m.bottom, s.fill)
         val h = s.hot(RectF(r.left, f.top - u, r.right, f.bottom + u), id)
-        h.get = { v }; h.sens = f.height(); h.set = { nv -> set(nv.coerceIn(0f, 1f)) }; h.reset = reset
+        h.get = { v }; h.sens = f.height(); h.min = 0f; h.max = 1f; h.set = { nv -> set(nv.coerceIn(0f, 1f)) }; h.reset = reset
     }
 
     private fun trackStrip(c: Canvas, r: RectF, t: Int) {

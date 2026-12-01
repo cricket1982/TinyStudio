@@ -19,6 +19,7 @@ enum MachineId {
     M_FM4, M_ANALOG, M_WAVETABLE,
     M_SERGE,
     M_SURGEXT,
+    M_COMPLEX, M_SLOPES,
     M_COUNT
 };
 

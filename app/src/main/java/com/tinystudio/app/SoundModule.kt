@@ -27,12 +27,13 @@ class SoundModule(s: StudioView) : Module(s) {
         if (tr.machine == SURGEXT) {
             surgeHeader(c, RectF(x, y, a.right, hb), t)
             if (deep && SurgeInfo.ready && SurgeInfo.current(t) != null) { drawDeep(c, RectF(a.left, hb + u, a.right, a.bottom), t); return }
-        } else if (tr.machine == SERGE) {
+        } else if (Defs.isPatchEngine(tr.machine)) {
             s.label(c, "PATCH", x, y + 3.2f * u, 1.7f, Theme.sub, Paint.Align.LEFT); x += 7f * u
             val cur = Defs.sergePatch(s.paramValue(t, 0))
+            val names = Defs.patchNames(tr.machine)
             val bw = (a.right - x) / 8f
             for (k in 0 until 8) {
-                s.btn(c, RectF(x + k * bw + .2f * u, y, x + (k + 1) * bw - .2f * u, hb), Defs.sergePatchNames[k], k == cur,
+                s.btn(c, RectF(x + k * bw + .2f * u, y, x + (k + 1) * bw - .2f * u, hb), names[k], k == cur,
                     onCol = if (s.lockedHere(t, 0)) Theme.lock else col, ts = 1.75f, id = "PATCH$k") { choosePatch(k) }
             }
         } else {
@@ -183,7 +184,7 @@ class SoundModule(s: StudioView) : Module(s) {
         }
         if (k >= 0) s.setParam(t, surgeSlotParam(k), v)
         else Native.surgeSetParam(t, p.id, v)
-        p.v = v; cacheTime = 0L
+        p.v = v; cacheTime = android.os.SystemClock.uptimeMillis()
     }
 
     private fun drawDeep(c: Canvas, a: RectF, t: Int) {
@@ -201,7 +202,7 @@ class SoundModule(s: StudioView) : Module(s) {
         }
         val now = android.os.SystemClock.uptimeMillis()
         val key = "$t/$dGroup/$dScene/${SurgeInfo.current(t)?.id}"
-        if (key != cacheKey || now - cacheTime > 400) {
+        if (key != cacheKey || (now - cacheTime > 400 && !s.dragging)) {
             cache = Native.surgeParams(t, dGroup, dScene).mapNotNull { line ->
                 val f = line.split('\t')
                 val id = f.getOrNull(0)?.toIntOrNull()
@@ -214,7 +215,7 @@ class SoundModule(s: StudioView) : Module(s) {
         val panels = LinkedHashMap<String, ArrayList<SP>>()
         for (p in cache) panels.getOrPut(p.prefix.ifEmpty { groups.first { it.first == dGroup }.second }) { ArrayList() }.add(p)
         val body = RectF(a.left, tabH + u, a.right, a.bottom - 2.6f * u)
-        val kw = 10.5f * u; val kh = 13.5f * u; val ph = kh + 3.4f * u
+        val kw = 12.5f * u; val kh = 14f * u; val ph = kh + 3.4f * u
         // lay panels out in rows, splitting into pages
         class Placed(val title: String, val items: List<SP>, val r: RectF)
         val pages = ArrayList<ArrayList<Placed>>(); var page = ArrayList<Placed>()
@@ -248,8 +249,8 @@ class SoundModule(s: StudioView) : Module(s) {
                 val pi = if (slot >= 0) surgeSlotParam(slot) else -1
                 val v = if (pi >= 0) s.paramValue(t, pi) else p.v
                 val locked = pi >= 0 && s.lockedHere(t, pi)
-                val label = p.short.ifEmpty { p.full }.let { if (it.length > 13) it.take(12) + "…" else it }
-                s.knob(c, r, label, v, if (locked) "${(v * 100).toInt()}%" else p.disp.take(10), Theme.trackCol[t], "SXK${p.id}", bipolar = p.bip, locked = locked,
+                val label = p.short.ifEmpty { p.full }
+                s.knob(c, r, label, v, if (locked) "${(v * 100).toInt()}%" else p.disp, Theme.trackCol[t], "SXK${p.id}", bipolar = p.bip, locked = locked,
                     reset = if (pi >= 0) ({ s.resetParam(t, pi) }) else null,
                     long = {
                         if (slot >= 0) { SurgeInfo.free(t, slot, proj); app.toast("$label: no longer lockable") }
@@ -285,7 +286,7 @@ class SoundModule(s: StudioView) : Module(s) {
         val t = s.selTrack
         if (s.editStep >= 0) { s.setParam(t, 0, (k + .5f) / 8f); return }   // p-lock just the wiring on this step
         val tr = s.tr
-        tr.applySergePatch(k)
+        tr.applyPatch(k)
         for (i in 0 until TRACK_PARAMS) Native.setParam(t, i, tr.params[i])
     }
 }

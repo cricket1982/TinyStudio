@@ -96,7 +96,7 @@ class SeqModule(s: StudioView) : Module(s) {
                 s.drawKnobArt(c, kr, stepNames[k], frac, textK(st, k), Theme.lock, active, false, k == 3)
                 val h = s.hot(kr, "SK$k")
                 val span = (rg.last - rg.first).coerceAtLeast(1)
-                h.get = { v.toFloat() }; h.sens = (30f * u / span).coerceIn(.6f * u, 3f * u)
+                h.get = { v.toFloat() }; h.sens = (30f * u / span).coerceIn(.6f * u, 3f * u); h.min = rg.first.toFloat(); h.max = rg.last.toFloat()
                 h.set = { nv ->
                     val iv = nv.roundToInt().coerceIn(rg.first, rg.last)
                     val stp = s.pat.steps[s.selTrack][s.editStep.coerceAtLeast(0)]

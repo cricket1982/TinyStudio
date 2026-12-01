@@ -48,10 +48,10 @@ class SongModule(s: StudioView) : Module(s) {
             val rep = if (k == playRow) "${s.status[28] + 1}/${proj.songRep[k]}" else "×${proj.songRep[k]}"
             s.label(c, rep, r.left + r.width() * .75f, r.centerY() + .8f * u, 2.2f)
             val left = RectF(r.left, r.top, r.centerX(), r.bottom); val right = RectF(r.centerX(), r.top, r.right, r.bottom)
-            val hl = s.hot(left, "SP$k"); hl.get = { proj.songPat[k].toFloat() }; hl.sens = 3f * u
+            val hl = s.hot(left, "SP$k"); hl.get = { proj.songPat[k].toFloat() }; hl.sens = 3f * u; hl.min = 0f; hl.max = (PATTERNS - 1).toFloat()
             hl.set = { v -> if (k < proj.songPat.size) { proj.songPat[k] = v.roundToInt().coerceIn(0, PATTERNS - 1); sel = k; proj.pushSong(sel) } }
             hl.tap = { sel = min(k, max(0, proj.songPat.size - 1)); if (!s.playing) proj.pushSong(sel) }
-            val hr = s.hot(right, "SR$k"); hr.get = { proj.songRep[k].toFloat() }; hr.sens = 1.5f * u
+            val hr = s.hot(right, "SR$k"); hr.get = { proj.songRep[k].toFloat() }; hr.sens = 1.5f * u; hr.min = 1f; hr.max = 64f
             hr.set = { v -> if (k < proj.songRep.size) { proj.songRep[k] = v.roundToInt().coerceIn(1, 64); sel = k; proj.pushSong(sel) } }
             hr.tap = hl.tap
         }

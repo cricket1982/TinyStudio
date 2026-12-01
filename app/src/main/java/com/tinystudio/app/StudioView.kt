@@ -46,6 +46,8 @@ class Ctl(val r: RectF, val id: String) {
     var set: ((Float) -> Unit)? = null       // drag: new value (start + distance / sens)
     var sens = 0f                            // pixels per unit of value
     var horizontal = false
+    var min = Float.NEGATIVE_INFINITY        // the drag value is kept inside min..max (no dead zone past the ends)
+    var max = Float.POSITIVE_INFINITY
     var reset: (() -> Unit)? = null          // double tap
     var xy: ((Float, Float) -> Unit)? = null // absolute finger position while held (from touch down)
     var press: ((Float, Float, Long) -> Any?)? = null
@@ -115,6 +117,18 @@ class StudioView(val app: MainActivity) : View(app) {
         text.textAlign = Paint.Align.CENTER
     }
 
+    /** set the text size so s fits in maxW (shrinking to 65% at most, then cutting with …); returns what to draw */
+    fun fitText(str: String, maxW: Float, size: Float): String {
+        text.textSize = size * u
+        val w = text.measureText(str)
+        if (w <= maxW) return str
+        text.textSize = size * u * maxOf(.65f, maxW / w)
+        if (text.measureText(str) <= maxW) return str
+        var n = str.length
+        while (n > 1 && text.measureText(str.substring(0, n) + "…") > maxW) n--
+        return str.substring(0, n) + "…"
+    }
+
     fun box(c: Canvas, r: RectF, col: Int, rad: Float = .8f) { fill.color = col; c.drawRoundRect(r, rad * u, rad * u, fill) }
 
     fun panel(c: Canvas, r: RectF, title: String, col: Int = Theme.sub) {
@@ -146,10 +160,11 @@ class StudioView(val app: MainActivity) : View(app) {
         if (bipolar) { val a = 270f * (v - .5f); c.drawArc(oval, 270f, a, false, stroke) }
         else c.drawArc(oval, 135f, 270f * v, false, stroke)
         text.color = if (active) Theme.text else Theme.dim
-        text.textSize = 2.0f * u
+        fitText(valueText, rad * 2.1f, 2.0f)
         c.drawText(valueText, cx, cy + .75f * u, text)
-        text.textSize = 1.75f * u; text.color = if (locked) Theme.lock else Theme.sub
-        c.drawText(label, cx, r.bottom - .6f * u, text)
+        text.color = if (locked) Theme.lock else Theme.sub
+        val lbl = fitText(label, r.width() - .6f * u, 1.75f)
+        c.drawText(lbl, cx, r.bottom - .6f * u, text)
     }
 
     /** a generic knob: drag up/down, double tap = reset */
@@ -158,7 +173,8 @@ class StudioView(val app: MainActivity) : View(app) {
              reset: (() -> Unit)? = null, long: (() -> Unit)? = null, set: (Float) -> Unit): Ctl {
         drawKnobArt(c, r, label, value, valueText, col, active, locked, bipolar)
         return hot(r, "K:$id").also { k ->
-            k.get = { value }; k.set = { v -> set(v.coerceIn(0f, 1f)) }; k.sens = 30f * u; k.reset = reset; k.long = long
+            k.get = { value }; k.set = { v -> set(v.coerceIn(0f, 1f)) }; k.sens = 34f * u; k.reset = reset; k.long = long
+            k.min = 0f; k.max = 1f
         }
     }
 
@@ -181,7 +197,8 @@ class StudioView(val app: MainActivity) : View(app) {
     }
     fun isBipolar(t: Int, i: Int): Boolean {
         val m = proj.tracks[t].machine
-        return i == 13 || i in 52..59 || (m == SERGE && i in listOf(5, 32, 33, 34)) || (m == SURGEXT && (i < 12 || i in 24..30))
+        return i == 13 || i in 52..59 || (m == SERGE && i in listOf(5, 32, 33, 34)) || (m == SURGEXT && (i < 12 || i in 24..30)) ||
+            (m == COMPLEX && i in listOf(5, 29, 30, 31, 35, 36)) || (m == SLOPES && i in listOf(9, 32, 33, 34))
     }
 
     /** a knob bound to a track parameter: writes a p-lock while a step is being edited */
@@ -339,13 +356,13 @@ class StudioView(val app: MainActivity) : View(app) {
                 id == "PLAY" -> btn(c, r, if (playing) "■ STOP" else "▶ PLAY", playing, onCol = Theme.green) { togglePlay() }
                 id == "BPM" -> {
                     btn(c, r, "${(proj.bpm * 10).roundToInt() / 10f} BPM")
-                    val k = hot(r, "BPM"); k.get = { proj.bpm }; k.sens = .8f * u
+                    val k = hot(r, "BPM"); k.get = { proj.bpm }; k.sens = .8f * u; k.min = 40f; k.max = 250f
                     k.set = { v -> proj.bpm = v.roundToInt().toFloat().coerceIn(40f, 250f); Native.setBpm(proj.bpm) }
                     k.reset = { app.editBpm() }
                 }
                 id == "SW" -> {
                     btn(c, r, "SW ${proj.swing.roundToInt()}%")
-                    val k = hot(r, "SWING"); k.get = { proj.swing }; k.sens = 1.5f * u
+                    val k = hot(r, "SWING"); k.get = { proj.swing }; k.sens = 1.5f * u; k.min = 50f; k.max = 75f
                     k.set = { v -> proj.swing = v.roundToInt().toFloat().coerceIn(50f, 75f); Native.setSwing(proj.swing) }
                     k.reset = { proj.swing = 50f; Native.setSwing(50f) }
                 }
@@ -403,7 +420,7 @@ class StudioView(val app: MainActivity) : View(app) {
         val m = Defs.machines[td.machine]
         label(c, "${t + 1} ${m.short}", r.left + 1.6f * u, r.top + r.height() * .45f, 1.9f, if (td.mute) Theme.dim else Theme.text, Paint.Align.LEFT)
         val extra = when (td.machine) {
-            SERGE -> Defs.sergePatchNames[Defs.sergePatch(td.params[0])]
+            SERGE, COMPLEX, SLOPES -> Defs.patchNames(td.machine)[Defs.sergePatch(td.params[0])]
             SURGEXT -> SurgeInfo.current(t)?.name ?: m.name
             else -> m.name
         }
@@ -444,7 +461,10 @@ class StudioView(val app: MainActivity) : View(app) {
     // ================================================================ touch
     private class Touch(val ctl: Ctl, val x0: Float, val y0: Float, val start: Float, val t0: Long) {
         var moved = false; var longFired = false; var token: Any? = null
+        var value = start; var lastX = x0; var lastY = y0
     }
+    /** true while a finger is turning a knob / dragging a value (pages can pause read-backs meanwhile) */
+    val dragging: Boolean get() = touches.values.any { it.moved && it.ctl.set != null }
     private val touches = HashMap<Int, Touch>()
     private var lastTapId = ""; private var lastTapTime = 0L
     private val longPress = Runnable { checkLong() }
@@ -480,10 +500,19 @@ class StudioView(val app: MainActivity) : View(app) {
                 for (pi in 0 until e.pointerCount) {
                     val t = touches[e.getPointerId(pi)] ?: continue
                     val dx = e.getX(pi) - t.x0; val dy = e.getY(pi) - t.y0
-                    if (!t.moved && (abs(dx) > 1.2f * u || abs(dy) > 1.2f * u)) t.moved = true
-                    t.ctl.xy?.invoke(e.getX(pi), e.getY(pi))
+                    val x = e.getX(pi); val y = e.getY(pi)
+                    if (!t.moved && (abs(dx) > 1.2f * u || abs(dy) > 1.2f * u)) { t.moved = true; t.lastX = x; t.lastY = y }   // start from here: no jump
+                    t.ctl.xy?.invoke(x, y)
                     val set = t.ctl.set
-                    if (t.moved && set != null && t.ctl.sens > 0f) set(t.start + (if (t.ctl.horizontal) dx else -dy) / t.ctl.sens)
+                    if (t.moved && set != null && t.ctl.sens > 0f) {
+                        // move along the knob's axis to turn it; the further the finger slides off sideways, the finer it gets
+                        val along = if (t.ctl.horizontal) x - t.lastX else t.lastY - y
+                        val off = if (t.ctl.horizontal) abs(y - t.y0) else abs(x - t.x0)
+                        val fine = (1f + off / (5f * u)).coerceAtMost(10f)
+                        t.value = (t.value + along / (t.ctl.sens * fine)).coerceIn(t.ctl.min, t.ctl.max)
+                        t.lastX = x; t.lastY = y
+                        set(t.value)
+                    }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
@@ -505,8 +534,10 @@ class StudioView(val app: MainActivity) : View(app) {
         if (cancel || t.moved || t.longFired) return
         val now = SystemClock.uptimeMillis()
         val reset = t.ctl.reset
-        if (reset != null && lastTapId == t.ctl.id && now - lastTapTime < 350) { reset(); lastTapId = ""; return }
-        lastTapId = t.ctl.id; lastTapTime = now
+        // double-tap reset only counts two short, crisp taps (so small nudges on a knob never reset it)
+        val crisp = upTime - t.t0 < 220
+        if (reset != null && crisp && lastTapId == t.ctl.id && now - lastTapTime < 320) { reset(); lastTapId = ""; return }
+        lastTapId = if (crisp) t.ctl.id else ""; lastTapTime = now
         t.ctl.tap?.invoke()
     }
 }

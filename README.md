@@ -17,6 +17,9 @@ A suite of interconnected music modules for an Android tablet. It's built around
 
 The top bar also holds play, tempo, swing, the 8 tracks (tap to select, hold to change engine, **M** to mute), patterns A–H, FILL and REC.
 
+### Knobs
+Drag up or down to turn a knob. For fine adjustment, slide your finger sideways away from the knob while you drag: the further away, the finer. Double-tap a knob (two quick taps) to reset it.
+
 ### P-locks everywhere
 Hold a step in SEQ to edit it. A yellow frame appears, and *every* track knob in SOUND, MIX, PLAY (XY pad) and SAMPLE then writes a lock for that step. Hold a knob, or double-tap it, to clear its lock. Tap **LOCK Sx ✕** in the top bar when you're done.
 
@@ -36,6 +39,8 @@ Sources:
   - Patches: Classic, Bongo LPG, Drone, FM Bell, Fold Pluck, Ring Metal, Sub Bass, Noise Perc. Picking a patch sets every knob to its starting values. Every knob stays live after that.
   - *Cycle* turns a slope into an LFO. *S2 Hold* keeps the VCA open while the note is held.
   - While a step is p-locked, tapping a patch locks only the wiring for that step.
+- **Complex** (new): a West Coast complex oscillator. A sine/triangle/saw principal oscillator, FM'd and AM'd by a modulation oscillator, goes through a sine wavefolder ("Timbre": soft sine to harsh). Envelope 1 can loop as an LFO or at **audio rate locked to the note**, so it becomes a second modulator. Envelope 2 drives a vactrol-style low-pass gate. 8 patches: Soft Sine, Bongo, Harsh Drone, Bell, Audio Loop, Growl, Sine Pad, Chirp.
+- **Slopes** (new): a voice made only of Serge slope generators. Slope A loops at the note's pitch and *is* the oscillator: Skew morphs ramp, triangle and saw, and Curve rounds it or sharpens it. Slope B loops at a ratio of the pitch and bends A's speed and skew at audio rate. After that come a Serge-style waveshaper (triangle to sine to folds), an Edge clipper, a resonant comb tuned to the note, and Slope C as the VCA (AD, hold or loop). 8 patches: Pure, Skew Lead, Time FM, Folded, Comb Pluck, Harsh Edge, Breathing, Sub Grind.
 - **Surge XT** (new): the real Surge XT synth engine, built into the app, with its 641 factory patches.
   - SOUND page: browse patches by category with ◀ ▶, or pick from lists.
   - **QUICK** view: the patch's 8 macros, plus filter, amp envelope, pitch, volume and width. These are offsets from the patch's own settings ("patch" = untouched), so they work with p-locks, the mod matrix and the XY pad.

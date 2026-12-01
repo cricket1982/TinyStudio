@@ -12,6 +12,8 @@ const val MOD_SLOTS = 8
 const val P_MENV_A = 48; const val P_MENV_D = 49; const val P_MLFO_RATE = 50; const val P_MLFO_SHAPE = 51; const val P_MOD_AMT0 = 52
 const val SERGE = 25
 const val SURGEXT = 26
+const val COMPLEX = 27
+const val SLOPES = 28
 const val SURGE_SLOTS = 13
 fun surgeSlotParam(k: Int) = if (k < 9) 31 + k else 60 + (k - 9)
 fun surgeSlotOf(i: Int) = when (i) { in 31..39 -> i - 31; in 60..63 -> 9 + (i - 60); else -> -1 }
@@ -120,12 +122,24 @@ object Defs {
             List(12) { .5f },
             listOf("Decay", "Sustain", "Env>Filt", "F Decay", "Pitch", "Volume", "Width"),
             List(7) { .5f }),
+        MachineDef("Complex", "CPX", Kind.SYNTH,
+            listOf("Patch", "Tune", "Fine", "Shape", "Timbre", "Symm", "Ratio", "FM", "AM", "Tone", "Res", "Drive"),
+            List(12) { .5f },
+            listOf("E1 Rise", "E1 Fall", "E1 Curve", "E1 Loop", "E1 Ratio", "E1>FM", "E1>Timbre", "E1>Pitch",
+                   "E2 Rise", "E2 Fall", "E2 Mode", "E2>Timbre", "ModFine", "Noise", "Spread", "VelSens"),
+            List(16) { .5f }),
+        MachineDef("Slopes", "SLP", Kind.SYNTH,
+            listOf("Patch", "Tune", "Fine", "Skew", "Curve", "Shape", "Edge", "B Ratio", "B>Speed", "B>Skew", "Ring", "Drive"),
+            List(12) { .5f },
+            listOf("B Skew", "B Curve", "Comb", "Tone", "C Rise", "C Fall", "C Curve", "C Mode",
+                   "C>Shape", "C>B", "C>Tone", "Glide", "Noise", "Sub", "Spread", "VelSens"),
+            List(16) { .5f }),
     )
     /** order + group names for the machine picker */
-    val pickerOrder = listOf(26, 25, 0, 1, 2, 3, 4, 5, 14, 15, 16, 20, 6, 7, 8, 13, 21, 9, 11, 10, 23, 24, 12, 22, 17, 18, 19)
+    val pickerOrder = listOf(26, 25, 27, 28, 0, 1, 2, 3, 4, 5, 14, 15, 16, 20, 6, 7, 8, 13, 21, 9, 11, 10, 23, 24, 12, 22, 17, 18, 19)
     fun group(m: Int) = when (m) {
         in 0..5 -> "Classic drum"; 14, 15, 16 -> "Unusual drum"; 6, 7, 8, 13, 21 -> "Physical model"
-        9, 11, 20 -> "Sample"; SERGE -> "Serge modular"; SURGEXT -> "Surge XT (GPL-3)"; else -> "Synth"
+        9, 11, 20 -> "Sample"; SERGE -> "Serge modular"; SURGEXT -> "Surge XT (GPL-3)"; COMPLEX -> "West Coast complex osc"; SLOPES -> "Serge slopes"; else -> "Synth"
     }
     val trackParams = listOf("Level", "Pan", "Delay", "Reverb")
     class InsertDef(val name: String, val params: List<String>, val defaults: List<Float>)
@@ -256,6 +270,8 @@ object Defs {
             i == 50 -> String.format("%.2fHz", 0.05 * Math.pow(600.0, v.toDouble()))
             i == 51 -> trackLfoShapes[(v * 4.99f).toInt().coerceIn(0, 4)]
             machine == SERGE -> formatSerge(i, v)
+            machine == COMPLEX -> formatComplex(i, v)
+            machine == SLOPES -> formatSlopes(i, v)
             machine == SURGEXT && (i < 12 || i in 24..30) -> { val p = ((v - .5f) * 200).roundToInt(); if (p == 0) "patch" else if (p > 0) "+$p" else "$p" }
             i == 13 -> { val p = ((v - .5f) * 200).roundToInt(); if (p == 0) "C" else if (p < 0) "L${-p}" else "R$p" }
             (machine == 9 || machine == 20) && i == 0 -> { val s = ((v - .5f) * 48).roundToInt(); if (s > 0) "+$s" else "$s" }
@@ -334,6 +350,87 @@ object Defs {
             24 to .01f, 25 to .25f, 26 to .2f, 27 to 0f, 28 to .01f, 29 to .3f, 30 to .25f, 31 to 0f, 32 to .8f, 33 to .5f, 34 to .5f, 35 to 0f, 36 to 0f, 37 to .9f, 38 to .5f, 39 to .7f),
     )
 
+    // ---------------------------------------------------------------- Complex + Slopes (Serge family)
+    fun isPatchEngine(m: Int) = m == SERGE || m == COMPLEX || m == SLOPES
+    val complexPatchNames = listOf("Soft Sine", "Bongo", "Harsh Drone", "Bell", "Audio Loop", "Growl", "Sine Pad", "Chirp")
+    val slopesPatchNames = listOf("Pure", "Skew Lead", "Time FM", "Folded", "Comb Pluck", "Harsh Edge", "Breathing", "Sub Grind")
+    fun patchNames(m: Int) = when (m) { COMPLEX -> complexPatchNames; SLOPES -> slopesPatchNames; else -> sergePatchNames }
+    fun presets(m: Int) = when (m) { COMPLEX -> complexPresets; SLOPES -> slopesPresets; else -> sergePresets }
+    private val cxRatios = listOf("0.25", "0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6", "7", "8")
+    private val loopRatios = listOf("0.25", "0.5", "1", "1.5", "2", "3", "4", "6", "8")
+    private val slRatios = listOf("0.25", "0.5", "1", "1.5", "2", "3", "4", "5", "6", "7", "8")
+    private val combRatios = listOf("0.5", "1", "1.5", "2", "3", "4")
+    private fun three(v: Float, a: String, b: String, c: String) = if (v < .33f) a else if (v < .66f) b else c
+    private fun curveName(v: Float) = if (v < .4f) "Log" else if (v > .6f) "Exp" else "Lin"
+    private fun formatComplex(i: Int, v: Float): String = when (i) {
+        0 -> complexPatchNames[sergePatch(v)]
+        1 -> { val st = ((v - .5f) * 48).roundToInt(); if (st > 0) "+$st" else "$st" }
+        2 -> { val c = ((v - .5f) * 100).roundToInt(); if (c > 0) "+${c}c" else "${c}c" }
+        3 -> if (v < .15f) "Sine" else if (v < .4f) "Sin>Tri" else if (v < .6f) "Tri" else if (v < .85f) "Tri>Saw" else "Saw"
+        6 -> cxRatios[(v * 12.99f).toInt().coerceIn(0, 12)]
+        24, 32 -> sergeSlopeMs(v, 0.0006, 4.0)
+        25, 33 -> sergeSlopeMs(v, 0.002, 8.0)
+        26 -> curveName(v)
+        27 -> three(v, "Off", "LFO", "Audio")
+        28 -> "×" + loopRatios[(v * 8.99f).toInt().coerceIn(0, 8)]
+        34 -> three(v, "AD", "Hold", "Loop")
+        5, 29, 30, 31, 35, 36 -> bip(v)
+        else -> (v * 100).roundToInt().toString()
+    }
+    private fun formatSlopes(i: Int, v: Float): String = when (i) {
+        0 -> slopesPatchNames[sergePatch(v)]
+        1 -> { val st = ((v - .5f) * 48).roundToInt(); if (st > 0) "+$st" else "$st" }
+        2 -> { val c = ((v - .5f) * 100).roundToInt(); if (c > 0) "+${c}c" else "${c}c" }
+        3, 24 -> if (v < .1f) "Ramp" else if (v > .9f) "Saw" else if (v in .45f..0.55f) "Tri" else "${(v * 100).roundToInt()}%"
+        4, 25, 30 -> curveName(v)
+        7 -> "×" + slRatios[(v * 10.99f).toInt().coerceIn(0, 10)]
+        26 -> "×" + combRatios[(v * 5.99f).toInt().coerceIn(0, 5)]
+        28 -> sergeSlopeMs(v, 0.0006, 4.0)
+        29 -> sergeSlopeMs(v, 0.003, 8.0)
+        31 -> three(v, "AD", "Hold", "Loop")
+        35 -> if (v < .01f) "Off" else (v * 100).roundToInt().toString()
+        9, 32, 33, 34 -> bip(v)
+        else -> (v * 100).roundToInt().toString()
+    }
+    private fun cr(k: Int) = (k + .5f) / 13f
+    private fun lr(k: Int) = (k + .5f) / 9f
+    private fun sr(k: Int) = (k + .5f) / 11f
+    private fun cbr(k: Int) = (k + .5f) / 6f
+    /** Complex presets: 1 Tune 2 Fine 3 Shape 4 Timbre 5 Symm 6 Ratio 7 FM 8 AM 9 Tone 10 Res 11 Drive,
+     *  24-31 envelope 1 (rise fall curve loop ratio >FM >Timbre >Pitch), 32-35 envelope 2 (rise fall mode >Timbre), 36 ModFine 37 Noise 38 Spread 39 VelSens */
+    private fun cx(shape: Float, timbre: Float, symm: Float, ratio: Int, fm: Float, am: Float, tone: Float, res: Float, drive: Float,
+                   e1: FloatArray, e1ratio: Int, e2: FloatArray, spread: Float = .5f, fine: Float = .5f) = mapOf(
+        1 to .5f, 2 to .5f, 3 to shape, 4 to timbre, 5 to symm, 6 to cr(ratio), 7 to fm, 8 to am, 9 to tone, 10 to res, 11 to drive,
+        24 to e1[0], 25 to e1[1], 26 to e1[2], 27 to e1[3], 28 to lr(e1ratio), 29 to e1[4], 30 to e1[5], 31 to e1[6],
+        32 to e2[0], 33 to e2[1], 34 to e2[2], 35 to e2[3], 36 to fine, 37 to 0f, 38 to spread, 39 to .5f)
+    val complexPresets: List<Map<Int, Float>> = listOf(
+        cx(0f, .05f, .5f, 2, .05f, 0f, .7f, .1f, 0f, floatArrayOf(.2f, .5f, .5f, 0f, .6f, .7f, .5f), 2, floatArrayOf(.05f, .5f, .5f, .5f)),
+        cx(0f, .15f, .5f, 5, .35f, 0f, .75f, .3f, 0f, floatArrayOf(.02f, .25f, .4f, 0f, .8f, .7f, .5f), 2, floatArrayOf(.01f, .3f, 0f, .6f)),
+        cx(.3f, .6f, .65f, 3, .4f, .2f, .8f, .2f, .3f, floatArrayOf(.7f, .75f, .5f, .5f, .75f, .85f, .5f), 2, floatArrayOf(.4f, .7f, .5f, .5f)),
+        cx(0f, 0f, .5f, 7, .55f, 0f, .9f, 0f, 0f, floatArrayOf(.01f, .55f, .3f, 0f, .9f, .5f, .5f), 2, floatArrayOf(.01f, .7f, 0f, .5f)),
+        cx(0f, .3f, .5f, 2, .2f, 0f, .8f, .25f, 0f, floatArrayOf(.3f, .5f, .5f, 1f, .5f, .9f, .5f), 3, floatArrayOf(.02f, .5f, .5f, .6f)),
+        cx(.6f, .45f, .6f, 1, .5f, .3f, .6f, .45f, .4f, floatArrayOf(.3f, .5f, .5f, 1f, .75f, .7f, .5f), 1, floatArrayOf(.02f, .45f, .5f, .5f)),
+        cx(0f, 0f, .5f, 4, .15f, 0f, .6f, .1f, 0f, floatArrayOf(.8f, .8f, .5f, .5f, .65f, .5f, .5f), 2, floatArrayOf(.6f, .7f, .5f, .65f), spread = .8f, fine = .55f),
+        cx(.2f, .35f, .5f, 9, .4f, 0f, .85f, .5f, 0f, floatArrayOf(.01f, .15f, .2f, 0f, 1f, .8f, .75f), 2, floatArrayOf(.01f, .25f, 0f, .5f)),
+    )
+    /** Slopes presets: 1 Tune 2 Fine 3 Skew 4 Curve 5 Shape 6 Edge 7 B Ratio 8 B>Speed 9 B>Skew 10 Ring 11 Drive,
+     *  24 B Skew 25 B Curve 26 Comb 27 Tone, 28-31 slope C (rise fall curve mode), 32 C>Shape 33 C>B 34 C>Tone 35 Glide 36 Noise 37 Sub 38 Spread 39 VelSens */
+    private fun sl(skew: Float, curve: Float, shape: Float, edge: Float, bRatio: Int, bSpeed: Float, bSkew: Float, ring: Float, drive: Float,
+                   comb: Int, tone: Float, c: FloatArray, cmod: FloatArray, glide: Float = 0f, sub: Float = 0f, spread: Float = .5f, vel: Float = .5f) = mapOf(
+        1 to .5f, 2 to .5f, 3 to skew, 4 to curve, 5 to shape, 6 to edge, 7 to sr(bRatio), 8 to bSpeed, 9 to bSkew, 10 to ring, 11 to drive,
+        24 to .5f, 25 to .5f, 26 to cbr(comb), 27 to tone, 28 to c[0], 29 to c[1], 30 to c[2], 31 to c[3],
+        32 to cmod[0], 33 to cmod[1], 34 to cmod[2], 35 to glide, 36 to 0f, 37 to sub, 38 to spread, 39 to vel)
+    val slopesPresets: List<Map<Int, Float>> = listOf(
+        sl(.5f, .5f, 0f, 0f, 2, 0f, .5f, 0f, 0f, 1, .8f, floatArrayOf(.03f, .5f, .5f, .5f), floatArrayOf(.5f, .5f, .5f)),
+        sl(.15f, .6f, .2f, .1f, 2, .1f, .6f, 0f, .2f, 1, .75f, floatArrayOf(.02f, .5f, .5f, .5f), floatArrayOf(.7f, .5f, .6f), glide = .2f),
+        sl(.5f, .5f, .15f, 0f, 4, .55f, .5f, 0f, 0f, 1, .85f, floatArrayOf(.02f, .55f, .5f, .5f), floatArrayOf(.6f, .8f, .6f)),
+        sl(.5f, .5f, .55f, 0f, 2, .1f, .5f, 0f, .15f, 1, .8f, floatArrayOf(.05f, .5f, .5f, .5f), floatArrayOf(.8f, .5f, .55f)),
+        sl(.3f, .7f, .2f, 0f, 5, .2f, .5f, .75f, 0f, 1, .7f, floatArrayOf(.01f, .6f, .3f, 0f), floatArrayOf(.7f, .7f, .7f), vel = .7f),
+        sl(.08f, .7f, .7f, .6f, 3, .4f, .7f, .2f, .5f, 1, .9f, floatArrayOf(.01f, .45f, .5f, .5f), floatArrayOf(.6f, .6f, .5f)),
+        sl(.5f, .5f, .1f, 0f, 0, .25f, .5f, 0f, 0f, 1, .6f, floatArrayOf(.7f, .75f, .5f, 1f), floatArrayOf(.8f, .7f, .7f), spread = .8f),
+        sl(.2f, .6f, .35f, .3f, 1, .35f, .5f, .1f, .4f, 1, .55f, floatArrayOf(.01f, .4f, .5f, .5f), floatArrayOf(.65f, .5f, .65f), sub = .6f),
+    )
+
     /** knob sections for the SOUND page: (title, param indices). Serge has its own layout; other engines are grouped by name. */
     fun sections(machine: Int): List<Pair<String, List<Int>>> {
         if (machine == SURGEXT) return listOf(
@@ -341,6 +438,23 @@ object Defs {
             "Filter" to listOf(8, 9, 26, 27),
             "Amp envelope" to listOf(10, 24, 25, 11),
             "Scene" to listOf(28, 29, 30))
+        if (machine == COMPLEX) return listOf(
+            "Oscillators" to listOf(1, 2, 3, 6, 36, 37),
+            "Modulation" to listOf(7, 8),
+            "Timbre (folder)" to listOf(4, 5),
+            "Low-pass gate" to listOf(9, 10, 11),
+            "Envelope 1 · loops" to listOf(24, 25, 26, 27, 28),
+            "E1 routes" to listOf(29, 30, 31),
+            "Envelope 2 · LPG" to listOf(32, 33, 34, 35),
+            "Voice" to listOf(38, 39))
+        if (machine == SLOPES) return listOf(
+            "Slope A · oscillator" to listOf(1, 2, 3, 4),
+            "Slope B · modulator" to listOf(7, 8, 9, 24, 25),
+            "Waveshaper" to listOf(5, 6, 11),
+            "Resonant comb" to listOf(10, 26, 27),
+            "Slope C · VCA" to listOf(28, 29, 30, 31),
+            "C routes" to listOf(32, 33, 34),
+            "Voice" to listOf(35, 36, 37, 38, 39))
         if (machine == SERGE) return listOf(
             "Oscillators" to listOf(1, 2, 3, 9, 10, 37),
             "Wave multiplier" to listOf(4, 5, 33),
@@ -443,12 +557,13 @@ class TrackData {
         surgeSlots.fill(-1); surgeSlotNames.fill(""); surgeFx = -1; surgePatch = null
         for (i in 0 until 12) params[i] = Defs.paramDefault(m, i)
         for (i in 24 until 40) params[i] = Defs.paramDefault(m, i)
-        if (m == SERGE) applySergePatch(Defs.sergePatch(params[0]))
+        if (Defs.isPatchEngine(m)) applyPatch(Defs.sergePatch(params[0]))
     }
-    fun applySergePatch(k: Int) {
+    fun applyPatch(k: Int) {
         params[0] = (k + .5f) / 8f
-        for ((i, v) in Defs.sergePresets[k.coerceIn(0, 7)]) params[i] = v
+        for ((i, v) in Defs.presets(machine)[k.coerceIn(0, 7)]) params[i] = v
     }
+    fun applySergePatch(k: Int) = applyPatch(k)
 }
 
 class LfoData {
