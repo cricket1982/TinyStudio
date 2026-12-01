@@ -12,6 +12,9 @@ const val MOD_SLOTS = 8
 const val P_MENV_A = 48; const val P_MENV_D = 49; const val P_MLFO_RATE = 50; const val P_MLFO_SHAPE = 51; const val P_MOD_AMT0 = 52
 const val SERGE = 25
 const val SURGEXT = 26
+const val SURGE_SLOTS = 13
+fun surgeSlotParam(k: Int) = if (k < 9) 31 + k else 60 + (k - 9)
+fun surgeSlotOf(i: Int) = when (i) { in 31..39 -> i - 31; in 60..63 -> 9 + (i - 60); else -> -1 }
 const val DEST_STRIDE = 64
 const val MASTER_PARAMS = 56   // 0..12 master + compressor, 16..31 master FX (4 slots x 3 controls + mix), 40..55 FX controls 4-6
 
@@ -431,8 +434,13 @@ class TrackData {
     var sliceSens = .6f
     /** Surge XT patch file (factory path, relative to the Surge data folder) */
     var surgePatch: String? = null
+    /** Surge parameters assigned to the deep slots (p-lockable), their names, and the FX bypass mode (-1 = as patch) */
+    val surgeSlots = IntArray(SURGE_SLOTS) { -1 }
+    val surgeSlotNames = Array(SURGE_SLOTS) { "" }
+    var surgeFx = -1
     fun setMachineDefaults(m: Int) {
         machine = m
+        surgeSlots.fill(-1); surgeSlotNames.fill(""); surgeFx = -1; surgePatch = null
         for (i in 0 until 12) params[i] = Defs.paramDefault(m, i)
         for (i in 24 until 40) params[i] = Defs.paramDefault(m, i)
         if (m == SERGE) applySergePatch(Defs.sergePatch(params[0]))
@@ -471,6 +479,7 @@ class Project {
     /** name of a track parameter, including the insert slots (16..23) */
     fun paramName(t: Int, i: Int): String {
         if (tracks[t].machine == SURGEXT && i < 8) { val l = SurgeInfo.macroLabel(t, i); if (l != null) return l }
+        if (tracks[t].machine == SURGEXT) { val k = surgeSlotOf(i); if (k >= 0) return if (tracks[t].surgeSlots[k] >= 0) tracks[t].surgeSlotNames[k] else "" }
         val sc = Defs.insSlot(i, 2) ?: return Defs.paramName(tracks[t].machine, i)
         val n = Defs.insName(tracks[t].insType[sc.first], sc.second)
         return if (n.isEmpty()) "" else "${if (sc.first == 0) "A" else "B"} $n"
@@ -586,6 +595,8 @@ class Project {
             j.put("sliceSens", tr.sliceSens.toDouble())
             j.put("modSrc", JSONArray(tr.modSrc.toList())); j.put("modDst", JSONArray(tr.modDst.toList()))
             tr.surgePatch?.let { j.put("surgePatch", it) }
+            if (tr.surgeSlots.any { it >= 0 }) { j.put("surgeSlots", JSONArray(tr.surgeSlots.toList())); j.put("surgeSlotNames", JSONArray(tr.surgeSlotNames.toList())) }
+            if (tr.surgeFx >= 0) j.put("surgeFx", tr.surgeFx)
             ta.put(j)
         }
         o.put("tracks", ta)
@@ -659,6 +670,9 @@ class Project {
                     if (tr.slices.isEmpty()) tr.slices = intArrayOf(0)
                     tr.sliceSens = j.optDouble("sliceSens", .6).toFloat()
                     tr.surgePatch = if (j.has("surgePatch")) j.getString("surgePatch") else null
+                    j.optJSONArray("surgeSlots")?.let { a -> for (k in 0 until minOf(SURGE_SLOTS, a.length())) tr.surgeSlots[k] = a.getInt(k) }
+                    j.optJSONArray("surgeSlotNames")?.let { a -> for (k in 0 until minOf(SURGE_SLOTS, a.length())) tr.surgeSlotNames[k] = a.getString(k) }
+                    tr.surgeFx = j.optInt("surgeFx", -1)
                     j.optJSONArray("modSrc")?.let { a -> for (k in 0 until minOf(MOD_SLOTS, a.length())) tr.modSrc[k] = a.getInt(k).coerceIn(0, Defs.modSources.size - 1) }
                     j.optJSONArray("modDst")?.let { a -> for (k in 0 until minOf(MOD_SLOTS, a.length())) tr.modDst[k] = a.getInt(k).coerceIn(-1, 47) }
                 }

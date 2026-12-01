@@ -289,6 +289,29 @@ JFN(void, surgeSetParam)(JNIEnv *, jclass, jint t, jint id, jfloat v) {
 #endif
 }
 
+JFN(jfloat, surgeGetParam)(JNIEnv *, jclass, jint t, jint id) {
+#ifdef TS_WITH_SURGE
+    if (Machine *m = surgeOf(t)) return surgeGetParam(m, id);
+#else
+    (void)t; (void)id;
+#endif
+    return 0.f;
+}
+JFN(void, surgeSetSlot)(JNIEnv *, jclass, jint t, jint k, jint id) {
+#ifdef TS_WITH_SURGE
+    if (Machine *m = surgeOf(t)) surgeSetSlot(m, k, id);
+#else
+    (void)t; (void)k; (void)id;
+#endif
+}
+JFN(void, surgeSetFxMode)(JNIEnv *, jclass, jint t, jint mode) {
+#ifdef TS_WITH_SURGE
+    if (Machine *m = surgeOf(t)) surgeSetFxMode(m, mode);
+#else
+    (void)t; (void)mode;
+#endif
+}
+
 JFN(void, setModSlot)(JNIEnv *, jclass, jint t, jint slot, jint src, jint dst) {
     if (!gEngine || t < 0 || t >= kTracks || slot < 0 || slot >= kModSlots) return;
     Track &tr = gEngine->tracks[t];

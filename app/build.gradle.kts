@@ -11,9 +11,9 @@ android {
         applicationId = "com.tinystudio.app"
         minSdk = 26          // AAudio
         targetSdk = 35
-        versionCode = 2
+        versionCode = 3
         // a release tag like "v0.3" becomes the version name on GitHub builds
-        versionName = System.getenv("VERSION_NAME")?.removePrefix("v")?.ifEmpty { null } ?: "0.2"
+        versionName = System.getenv("VERSION_NAME")?.removePrefix("v")?.ifEmpty { null } ?: "0.3"
         ndk { abiFilters += listOf("arm64-v8a") }   // 64-bit only: Surge XT does not build for 32-bit
         externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release") } }   // keep Surge fast even in debug builds
     }

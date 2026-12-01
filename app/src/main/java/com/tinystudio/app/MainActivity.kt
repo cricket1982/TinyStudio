@@ -262,6 +262,7 @@ class MainActivity : Activity() {
         val order = Defs.sections(m).flatMap { sec -> sec.second.map { it to "${sec.first}: ${project.paramName(t, it)}" } } +
             (12..15).map { it to "Mix: ${project.paramName(t, it)}" } +
             ((16 until 24) + (40 until 48)).filter { project.paramName(t, it).isNotEmpty() }.map { it to "Insert: ${project.paramName(t, it)}" } +
+            (if (m == SURGEXT) (0 until SURGE_SLOTS).filter { project.tracks[t].surgeSlots[it] >= 0 }.map { surgeSlotParam(it) to "Surge deep: ${project.paramName(t, surgeSlotParam(it))}" } else listOf()) +
             (if (includeMod) (48..51).map { it to "Mod: ${project.paramName(t, it)}" } else listOf())
         return order.filter { it.second.substringAfter(": ").isNotEmpty() }
     }

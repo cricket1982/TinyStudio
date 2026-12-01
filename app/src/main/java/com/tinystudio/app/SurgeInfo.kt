@@ -26,6 +26,7 @@ object SurgeInfo {
     private val loading = BooleanArray(TRACKS)
     private val macros = Array(TRACKS) { arrayOf<String>() }
     private val pending = arrayOfNulls<String>(TRACKS)
+    private val keepSlots = BooleanArray(TRACKS)
     private val st = IntArray(3)
 
     /** Unpack assets/surge-data.zip (factory patches + wavetables) once per app version. Call off the UI thread. */
@@ -62,9 +63,54 @@ object SurgeInfo {
     }
 
     /** ask for a patch (by its stored path) once the track's Surge engine exists */
-    fun requestPatch(t: Int, rel: String?) { pending[t] = rel; gen[t] = -1 }
+    fun requestPatch(t: Int, rel: String?) { pending[t] = rel; gen[t] = -1; keepSlots[t] = true }
+
+    val fxModes = listOf("As the patch has it", "All FX on", "No send FX", "Scene FX only", "All FX off")
+    fun setFx(t: Int, mode: Int, proj: Project) { proj.tracks[t].surgeFx = mode; Native.surgeSetFxMode(t, mode) }
+
+    fun slotFor(tr: TrackData, id: Int) = tr.surgeSlots.indexOf(id)
+
+    /** make a Surge parameter p-lockable by giving it a deep slot; returns the slot or -1 if all are used */
+    fun assign(t: Int, id: Int, name: String, value: Float, proj: Project): Int {
+        val tr = proj.tracks[t]
+        slotFor(tr, id).let { if (it >= 0) return it }
+        val k = tr.surgeSlots.indexOf(-1)
+        if (k < 0) return -1
+        tr.surgeSlots[k] = id; tr.surgeSlotNames[k] = name
+        val pi = surgeSlotParam(k)
+        tr.params[pi] = value; Native.setParam(t, pi, value)
+        Native.surgeSetSlot(t, k, id)
+        return k
+    }
+
+    fun free(t: Int, k: Int, proj: Project) {
+        val tr = proj.tracks[t]
+        tr.surgeSlots[k] = -1; tr.surgeSlotNames[k] = ""
+        Native.surgeSetSlot(t, k, -1)
+        val pi = surgeSlotParam(k)
+        for ((p, pd) in proj.patterns.withIndex()) for (i in 0 until MAX_STEPS) {
+            if (pd.steps[t][i].lock[pi] >= 0f) { pd.steps[t][i].lock[pi] = -1f; Native.setLock(p, t, i, pi, -1f) }
+        }
+        for (d in proj.lfos) for (j in 0 until 3) if (d.dest[j] == t * DEST_STRIDE + pi) d.dest[j] = -1
+        for (j in 0 until MOD_SLOTS) if (tr.modDst[j] == pi) { tr.modDst[j] = -1; proj.pushMod(t, j) }
+        for (j in 0 until 4) proj.pushLfo(j)
+    }
+
+    /** after a patch loads: re-attach the deep slots. From a saved project keep their saved values,
+     *  after browsing take the new patch's own values. */
+    private fun reattach(t: Int, proj: Project) {
+        val tr = proj.tracks[t]
+        Native.surgeSetFxMode(t, tr.surgeFx)
+        for (k in 0 until SURGE_SLOTS) {
+            val id = tr.surgeSlots[k]; if (id < 0) continue
+            if (!keepSlots[t]) { val v = Native.surgeGetParam(t, id); val pi = surgeSlotParam(k); tr.params[pi] = v; Native.setParam(t, pi, v) }
+            Native.surgeSetSlot(t, k, id)
+        }
+        keepSlots[t] = false
+    }
 
     fun load(t: Int, p: SurgePatch, proj: Project) {
+        keepSlots[t] = false
         Native.surgeLoadPatch(t, p.id)
         proj.tracks[t].surgePatch = p.rel
         curPatch[t] = p.id; loading[t] = true
@@ -83,10 +129,11 @@ object SurgeInfo {
                     val f = s.split('\t'); SurgePatch(i, f.getOrElse(0) { "" }, f.getOrElse(1) { "?" }, f.getOrElse(2) { "" })
                 }
             }
-            pending[t]?.let { rel ->
+            val rel = pending[t]
+            if (rel != null) {
                 pending[t] = null
-                patches.firstOrNull { it.rel == rel }?.let { load(t, it, proj) }
-                changed = true
+                val p = patches.firstOrNull { it.rel == rel }
+                if (p != null) { Native.surgeLoadPatch(t, p.id); curPatch[t] = p.id; loading[t] = true; changed = true; continue }
             }
             val ld = st[2] == 1
             if (ld != loading[t]) { loading[t] = ld; changed = true }
@@ -94,6 +141,7 @@ object SurgeInfo {
                 gen[t] = st[1]; curPatch[t] = st[0]
                 macros[t] = Native.surgeMacroNames(t)
                 current(t)?.let { proj.tracks[t].surgePatch = it.rel }
+                reattach(t, proj)
                 changed = true
             }
         }

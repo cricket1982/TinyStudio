@@ -44,6 +44,10 @@ class SoundModule(s: StudioView) : Module(s) {
         // ---- sections (flow layout, shrinks to fit)
         val secs = ArrayList<Sec>()
         for ((title, idx) in Defs.sections(tr.machine)) secs.add(Sec(title, idx, col))
+        if (tr.machine == SURGEXT) {
+            val slots = (0 until SURGE_SLOTS).filter { tr.surgeSlots[it] >= 0 }.map { surgeSlotParam(it) }
+            if (slots.isNotEmpty()) secs.add(Sec("Surge deep (lockable)", slots, Theme.orange))
+        }
         secs.add(Sec("Mod sources", listOf(P_MENV_A, P_MENV_D, P_MLFO_RATE, P_MLFO_SHAPE), Theme.lock))
         secs.add(Sec("Mix", listOf(12, 13, 14, 15), 0xFF8A93A6.toInt()))
         for (slot in 0 until 2) {
@@ -119,7 +123,9 @@ class SoundModule(s: StudioView) : Module(s) {
     private var dGroup = 2
     private var dScene = 1
     private var dPage = 0
-    private class SP(val id: Int, val name: String, var v: Float, val disp: String, val bip: Boolean)
+    private class SP(val id: Int, val full: String, var v: Float, val disp: String, val bip: Boolean, val short: String) {
+        val prefix: String get() = full.removeSuffix(short).trim().removePrefix("A ").removePrefix("B ").trim()
+    }
     private var cache: List<SP> = listOf()
     private var cacheKey = ""
     private var cacheTime = 0L
@@ -128,16 +134,24 @@ class SoundModule(s: StudioView) : Module(s) {
         if (!SurgeInfo.built) {
             s.label(c, "This build doesn't include Surge XT — see the README (scripts/fetch-surge.sh)", r.left, r.top + 3.2f * u, 1.9f, Theme.lock, Paint.Align.LEFT); return }
         if (!SurgeInfo.ready) { s.label(c, "Preparing Surge XT sounds…", r.left, r.top + 3.2f * u, 1.9f, Theme.sub, Paint.Align.LEFT); return }
+        val tr = s.tr
         val cur = SurgeInfo.current(t)
         var x = r.left
         s.btn(c, RectF(x, r.top, x + 5f * u, r.bottom), "◀", ts = 2.2f, id = "SXPREV") { step(t, -1) }; x += 5.5f * u
-        s.btn(c, RectF(x, r.top, x + 22f * u, r.bottom), (cur?.category ?: "Category") + "  ▾", ts = 1.8f, id = "SXCAT") { pickCategory(t) }; x += 22.5f * u
-        val nameW = r.right - x - 5.5f * u - 2 * 10.5f * u
+        s.btn(c, RectF(x, r.top, x + 20f * u, r.bottom), (cur?.category ?: "Category") + "  ▾", ts = 1.8f, id = "SXCAT") { pickCategory(t) }; x += 20.5f * u
+        val nameW = r.right - x - 5.5f * u - 2 * 9.5f * u - 12.5f * u
         val name = if (SurgeInfo.isLoading(t)) "loading…" else (cur?.name ?: "—")
         s.btn(c, RectF(x, r.top, x + nameW, r.bottom), "$name  ▾", ts = 2f, id = "SXPATCH") { pickPatch(t, cur?.category) }; x += nameW + .5f * u
         s.btn(c, RectF(x, r.top, x + 5f * u, r.bottom), "▶", ts = 2.2f, id = "SXNEXT") { step(t, 1) }; x += 5.5f * u
-        s.btn(c, RectF(x, r.top, x + 10f * u, r.bottom), "QUICK", !deep, onCol = Theme.tab, ts = 1.8f) { deep = false }; x += 10.5f * u
-        s.btn(c, RectF(x, r.top, x + 10f * u, r.bottom), "DEEP", deep, onCol = Theme.tab, ts = 1.8f) { deep = true; cacheKey = "" }
+        // FX bypass: tap toggles all Surge FX off / back to the patch; hold for the other modes
+        val fxOff = tr.surgeFx == 3
+        val fxLabel = when (tr.surgeFx) { 3 -> "FX OFF"; 0 -> "FX ALL"; 1 -> "NO SEND"; 2 -> "SCENE FX"; else -> "FX ON" }
+        s.btn(c, RectF(x, r.top, x + 12f * u, r.bottom), fxLabel, fxOff || tr.surgeFx in 1..2, onCol = Theme.red, ts = 1.8f, id = "SXFX",
+            long = { app.pickFromList("Surge XT effects", SurgeInfo.fxModes) { m -> SurgeInfo.setFx(t, m - 1, proj) } }) {
+            SurgeInfo.setFx(t, if (fxOff) -1 else 3, proj) }
+        x += 12.5f * u
+        s.btn(c, RectF(x, r.top, x + 9f * u, r.bottom), "QUICK", !deep, onCol = Theme.tab, ts = 1.8f) { deep = false }; x += 9.5f * u
+        s.btn(c, RectF(x, r.top, x + 9f * u, r.bottom), "DEEP", deep, onCol = Theme.tab, ts = 1.8f) { deep = true; cacheKey = "" }
     }
 
     private fun step(t: Int, d: Int) {
@@ -159,45 +173,94 @@ class SoundModule(s: StudioView) : Module(s) {
 
     private val groups = listOf(2 to "OSC", 3 to "MIX", 4 to "FILTER", 5 to "ENV", 6 to "LFO", 7 to "FX", 0 to "GLOBAL")
 
+    /** a deep knob was turned: p-lock it (giving it a slot if needed), drive its slot, or edit Surge directly */
+    private fun deepSet(t: Int, p: SP, v: Float) {
+        val tr = s.tr
+        var k = SurgeInfo.slotFor(tr, p.id)
+        if (k < 0 && s.editStep >= 0) {
+            k = SurgeInfo.assign(t, p.id, p.short.ifEmpty { p.full }.take(14), p.v, proj)
+            if (k < 0) { app.toast("All $SURGE_SLOTS lockable slots are in use — hold a knob with a dot to free one"); return }
+        }
+        if (k >= 0) s.setParam(t, surgeSlotParam(k), v)
+        else Native.surgeSetParam(t, p.id, v)
+        p.v = v; cacheTime = 0L
+    }
+
     private fun drawDeep(c: Canvas, a: RectF, t: Int) {
+        val tr = s.tr
         var x = a.left
+        val tabH = a.top + 4.6f * u
         for ((g, n) in groups) {
-            s.btn(c, RectF(x, a.top, x + 10f * u, a.top + 4.6f * u), n, dGroup == g, onCol = Theme.tab, ts = 1.8f, id = "SXG$g") { dGroup = g; dPage = 0 }
-            x += 10.5f * u
+            s.btn(c, RectF(x, a.top, x + 9.5f * u, tabH), n, dGroup == g, onCol = Theme.tab, ts = 1.8f, id = "SXG$g") { dGroup = g; dPage = 0 }
+            x += 10f * u
         }
         x += u
         for (sc in 1..2) {
-            s.btn(c, RectF(x, a.top, x + 9f * u, a.top + 4.6f * u), "SCENE ${if (sc == 1) "A" else "B"}", dScene == sc, onCol = Theme.lock, ts = 1.7f, id = "SXS$sc") { dScene = sc; dPage = 0 }
+            s.btn(c, RectF(x, a.top, x + 9f * u, tabH), "SCENE ${if (sc == 1) "A" else "B"}", dScene == sc, onCol = Theme.lock, ts = 1.7f, id = "SXS$sc") { dScene = sc; dPage = 0 }
             x += 9.5f * u
         }
         val now = android.os.SystemClock.uptimeMillis()
         val key = "$t/$dGroup/$dScene/${SurgeInfo.current(t)?.id}"
         if (key != cacheKey || now - cacheTime > 400) {
             cache = Native.surgeParams(t, dGroup, dScene).mapNotNull { line ->
-                val f = line.split('\t'); if (f.size < 5) null
-                else SP(f[0].toIntOrNull() ?: return@mapNotNull null, f[1].removePrefix("A ").removePrefix("B "), f[2].toFloatOrNull() ?: 0f, f[3], f[4] == "1")
+                val f = line.split('\t')
+                val id = f.getOrNull(0)?.toIntOrNull()
+                if (f.size < 6 || id == null) null
+                else SP(id, f[1], f[2].toFloatOrNull() ?: 0f, f[3], f[4] == "1", f[5])
             }
             cacheKey = key; cacheTime = now
         }
-        val grid = RectF(a.left, a.top + 6f * u, a.right, a.bottom)
-        val cols = 12; val kw = grid.width() / cols; val kh = 12f * u
-        val rows = ((grid.height() - 5f * u) / kh).toInt().coerceAtLeast(1)
-        val per = rows * cols
-        val pages = maxOf(1, (cache.size + per - 1) / per)
-        if (dPage >= pages) dPage = 0
-        if (pages > 1) {
-            for (pg in 0 until pages) s.btn(c, RectF(a.right - (pages - pg) * 6f * u, a.top, a.right - (pages - pg) * 6f * u + 5.5f * u, a.top + 4.6f * u),
+        // group the knobs into panels by what they belong to (Osc 1, LFO 2, ...)
+        val panels = LinkedHashMap<String, ArrayList<SP>>()
+        for (p in cache) panels.getOrPut(p.prefix.ifEmpty { groups.first { it.first == dGroup }.second }) { ArrayList() }.add(p)
+        val body = RectF(a.left, tabH + u, a.right, a.bottom - 2.6f * u)
+        val kw = 10.5f * u; val kh = 13.5f * u; val ph = kh + 3.4f * u
+        // lay panels out in rows, splitting into pages
+        class Placed(val title: String, val items: List<SP>, val r: RectF)
+        val pages = ArrayList<ArrayList<Placed>>(); var page = ArrayList<Placed>()
+        var px = body.left; var py = body.top
+        for ((title, items) in panels) {
+            var rest: List<SP> = items
+            while (rest.isNotEmpty()) {
+                val perRow = ((body.width() - 1.6f * u) / kw).toInt().coerceAtLeast(1)
+                val fitHere = ((body.right - px - 1.6f * u) / kw).toInt()
+                if (fitHere < minOf(rest.size, 3) && px > body.left) { px = body.left; py += ph + .8f * u }
+                if (py + ph > body.bottom && page.isNotEmpty()) { pages.add(page); page = ArrayList(); px = body.left; py = body.top }
+                val n = minOf(rest.size, ((body.right - px - 1.6f * u) / kw).toInt().coerceAtMost(perRow).coerceAtLeast(1))
+                val w = n * kw + 1.6f * u
+                page.add(Placed(title, rest.take(n), RectF(px, py, px + w, py + ph)))
+                rest = rest.drop(n)
+                px += w + .8f * u
+            }
+        }
+        if (page.isNotEmpty()) pages.add(page)
+        if (dPage >= pages.size) dPage = 0
+        if (pages.size > 1) {
+            for (pg in pages.indices) s.btn(c, RectF(a.right - (pages.size - pg) * 6f * u, a.top, a.right - (pages.size - pg) * 6f * u + 5.5f * u, tabH),
                 "${pg + 1}", pg == dPage, onCol = Theme.tab, ts = 1.8f, id = "SXP$pg") { dPage = pg }
         }
-        if (cache.isEmpty()) s.label(c, "Nothing to edit here for this patch", grid.centerX(), grid.top + 10f * u, 2f, Theme.sub)
-        for (k in 0 until per) {
-            val p = cache.getOrNull(dPage * per + k) ?: break
-            val r = RectF(grid.left + (k % cols) * kw, grid.top + (k / cols) * kh, grid.left + (k % cols + 1) * kw, grid.top + (k / cols + 1) * kh)
-            s.knob(c, r, p.name.take(16), p.v, p.disp.take(11), Theme.trackCol[t], "SXK${p.id}", bipolar = p.bip) { v ->
-                p.v = v; Native.surgeSetParam(t, p.id, v); cacheTime = 0L }
+        if (cache.isEmpty()) s.label(c, "Nothing to edit here for this patch", body.centerX(), body.top + 10f * u, 2f, Theme.sub)
+        for (pl in pages.getOrElse(dPage) { arrayListOf() }) {
+            s.panel(c, pl.r, pl.title)
+            for ((k, p) in pl.items.withIndex()) {
+                val r = RectF(pl.r.left + .8f * u + k * kw, pl.r.top + 3f * u, pl.r.left + .8f * u + (k + 1) * kw, pl.r.top + 3f * u + kh)
+                val slot = SurgeInfo.slotFor(tr, p.id)
+                val pi = if (slot >= 0) surgeSlotParam(slot) else -1
+                val v = if (pi >= 0) s.paramValue(t, pi) else p.v
+                val locked = pi >= 0 && s.lockedHere(t, pi)
+                val label = p.short.ifEmpty { p.full }.let { if (it.length > 13) it.take(12) + "…" else it }
+                s.knob(c, r, label, v, if (locked) "${(v * 100).toInt()}%" else p.disp.take(10), Theme.trackCol[t], "SXK${p.id}", bipolar = p.bip, locked = locked,
+                    reset = if (pi >= 0) ({ s.resetParam(t, pi) }) else null,
+                    long = {
+                        if (slot >= 0) { SurgeInfo.free(t, slot, proj); app.toast("$label: no longer lockable") }
+                        else if (SurgeInfo.assign(t, p.id, label, p.v, proj) >= 0) app.toast("$label: now lockable and in QUICK")
+                        else app.toast("All $SURGE_SLOTS lockable slots are in use")
+                    }) { nv -> deepSet(t, p, nv) }
+                if (slot >= 0) { s.fill.color = Theme.orange; c.drawCircle(r.right - 1.2f * u, r.top + 1.2f * u, .55f * u, s.fill) }
+            }
         }
-        s.label(c, "Deep edits change the loaded patch but aren't saved in projects yet (only the patch choice is). QUICK knobs can be p-locked; these can't.",
-            grid.left, a.bottom - .8f * u, 1.6f, Theme.sub, Paint.Align.LEFT)
+        s.label(c, "Hold a step in SEQ, then turn a knob here to p-lock it (it gets an orange dot). Hold a knob to make it lockable or free it. Tap FX to bypass Surge's effects; hold FX for more options.",
+            a.left, a.bottom - .6f * u, 1.6f, Theme.sub, Paint.Align.LEFT)
     }
 
     private fun secWidth(sec: Sec, scale: Float): Float {

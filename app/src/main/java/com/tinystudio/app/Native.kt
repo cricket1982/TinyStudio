@@ -60,6 +60,11 @@ object Native {
     /** "id\tname\tvalue01\tdisplay\tbipolar" for one control group (0 global 2 osc 3 mix 4 filter 5 env 6 lfo 7 fx), scene 1 = A, 2 = B */
     @JvmStatic external fun surgeParams(track: Int, group: Int, scene: Int): Array<String>
     @JvmStatic external fun surgeSetParam(track: Int, id: Int, v: Float)
+    @JvmStatic external fun surgeGetParam(track: Int, id: Int): Float
+    /** assign a Surge parameter to deep slot k (track param surgeSlotParam(k)); -1 frees it */
+    @JvmStatic external fun surgeSetSlot(track: Int, k: Int, id: Int)
+    /** -1 as the patch has it, 0 all FX, 1 no send FX, 2 scene FX only, 3 no FX */
+    @JvmStatic external fun surgeSetFxMode(track: Int, mode: Int)
 
     /** [0]=playing [1]=pattern [2..9]=step per track [10..17]=trigger counters [18]=peak*1000
      *  [19..26]=track peaks*1000 [27]=song row [28]=song repeat [29]=compressor GR dB*100 [30..33]=LFO values*1000

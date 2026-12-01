@@ -36,7 +36,12 @@ class SurgeXT : public Machine {
     float orig[kTracked][2] = {};    // the patch's own values (per scene; macros use [0])
     float lastK[kTracked];
     int seenPatch = -2;
+    float lastSlot[kSurgeSlots];
+    bool resyncSlots = true;
+    int origFx = 0;
 public:
+    int slotId[kSurgeSlots];
+    std::atomic<int> fxMode{-1};
     SurgeSynthesizer *syn = nullptr;
     std::atomic<int> patchGen{0};      // bumps when a patch has finished loading
 
@@ -46,6 +51,7 @@ public:
         syn->setSamplerate(sampleRate);
         syn->time_data.tempo = 120;
         for (float &k : lastK) k = -1.f;
+        for (int k = 0; k < kSurgeSlots; ++k) { slotId[k] = -1; lastSlot[k] = -1.f; }
     }
     ~SurgeXT() override { delete syn; }
     bool isSurge() const override { return true; }
@@ -78,7 +84,27 @@ public:
             else for (int sc = 0; sc < 2; ++sc) orig[k][sc] = sceneParam(k, sc)->get_value_f01();
             lastK[k] = -1.f;
         }
+        origFx = syn->storage.getPatch().fx_bypass.val.i;
+        resyncSlots = true;   // a new patch: keep its values; the UI then re-reads them into the slots
     }
+
+    void applySlots(const float *p) {
+        auto &pp = syn->storage.getPatch().param_ptr;
+        for (int k = 0; k < kSurgeSlots; ++k) {
+            const float kv = p[surgeSlotParam(k)];
+            if (resyncSlots) { lastSlot[k] = kv; continue; }
+            const int id = slotId[k];
+            if (id < 0 || id >= (int)pp.size() || kv == lastSlot[k]) continue;
+            lastSlot[k] = kv;
+            syn->setParameter01(syn->idForParameter(pp[id]), clamp01(kv), false, false);
+        }
+        resyncSlots = false;
+        const int fm = fxMode.load(std::memory_order_relaxed);
+        auto &fb = syn->storage.getPatch().fx_bypass.val.i;
+        const int want = fm < 0 ? origFx : fm;
+        if (fb != want) fb = want;
+    }
+    void slotAssigned(int k) { lastSlot[k] = -1.f; }
 
     // the track's knobs are offsets around the patch's own values; only applied when they change
     void applyKnobs(const float *p) {
@@ -129,6 +155,7 @@ public:
                     patchGen.fetch_add(1, std::memory_order_relaxed);
                 }
                 applyKnobs(p);
+                applySlots(p);
                 for (auto &g : gates) {
                     if (g.note < 0 || g.left < 0.f) continue;
                     g.left -= BLOCK_SIZE;
@@ -190,10 +217,21 @@ std::vector<std::string> surgeParams(Machine *m, int group, int scene) {
         if (!p || p->ctrlgroup != group || p->ctrltype == ct_none) continue;
         if (group != cg_GLOBAL && group != cg_FX && p->scene != scene) continue;
         v.push_back(std::to_string(p->id) + "\t" + clean(p->get_full_name()) + "\t" + std::to_string(p->get_value_f01()) + "\t" +
-                    clean(p->get_display()) + "\t" + (p->is_bipolar() ? "1" : "0"));
+                    clean(p->get_display()) + "\t" + (p->is_bipolar() ? "1" : "0") + "\t" + clean(p->get_name()));
     }
     return v;
 }
+
+float surgeGetParam(Machine *m, int id) {
+    auto &pp = sx(m)->syn->storage.getPatch().param_ptr;
+    return (id >= 0 && id < (int)pp.size() && pp[id]) ? pp[id]->get_value_f01() : 0.f;
+}
+void surgeSetSlot(Machine *m, int k, int paramId) {
+    if (k < 0 || k >= kSurgeSlots) return;
+    sx(m)->slotId[k] = paramId;
+    sx(m)->slotAssigned(k);
+}
+void surgeSetFxMode(Machine *m, int mode) { sx(m)->fxMode.store(std::clamp(mode, -1, 3)); }
 
 void surgeSetParam(Machine *m, int id, float v) {
     auto *x = sx(m);

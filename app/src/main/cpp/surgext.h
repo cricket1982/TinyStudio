@@ -7,6 +7,8 @@
 //   0-7   Macro 1-8
 //   8 Cutoff  9 Reso  10 Attack  11 Release            (filter 1 / amp envelope, both scenes)
 //   24 Decay  25 Sustain  26 Env>Filt  27 F Decay  28 Pitch  29 Volume  30 Width
+//   31-39, 60-63: "deep slots" - any Surge parameter can be assigned to one (absolute value),
+//                 which makes it p-lockable and reachable by LFOs / the mod matrix
 #pragma once
 #ifdef TS_WITH_SURGE
 #include "machine_base.h"
@@ -24,4 +26,9 @@ std::vector<std::string> surgePatches(Machine *m);   // "category\tname\tpath" p
 std::vector<std::string> surgeMacroNames(Machine *m);
 std::vector<std::string> surgeParams(Machine *m, int group, int scene);  // "id\tname\tvalue01\tdisplay\tbipolar"
 void surgeSetParam(Machine *m, int id, float v);
+float surgeGetParam(Machine *m, int id);
+constexpr int kSurgeSlots = 13;
+inline int surgeSlotParam(int k) { return k < 9 ? 31 + k : 60 + (k - 9); }   // track param index of deep slot k
+void surgeSetSlot(Machine *m, int k, int paramId);  // -1 = free
+void surgeSetFxMode(Machine *m, int mode);          // -1 = as the patch has it, 0 all FX, 1 no sends, 2 scene FX only, 3 no FX
 #endif

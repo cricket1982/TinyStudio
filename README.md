@@ -39,7 +39,9 @@ Sources:
 - **Surge XT** (new): the real Surge XT synth engine, built into the app, with its 641 factory patches.
   - SOUND page: browse patches by category with ◀ ▶, or pick from lists.
   - **QUICK** view: the patch's 8 macros, plus filter, amp envelope, pitch, volume and width. These are offsets from the patch's own settings ("patch" = untouched), so they work with p-locks, the mod matrix and the XY pad.
-  - **DEEP** view: every Surge parameter, grouped by oscillators, mix, filters, envelopes, LFOs, FX and global, for scene A or B. Deep edits aren't saved in projects yet; only the patch choice is.
+  - **DEEP** view: every Surge parameter, in panels (Osc 1, Filter 2, LFO 3, ...) grouped by oscillators, mix, filters, envelopes, LFOs, FX and global, for scene A or B.
+  - **P-lock deep knobs:** hold a step in SEQ, then turn any DEEP knob. It gets one of 13 lockable slots (orange dot) and appears in QUICK under "Surge deep", where LFOs and the mod matrix can reach it too. Hold a DEEP knob to make it lockable or free its slot. Values of slotted knobs are saved with the project; other deep edits aren't yet.
+  - **FX button:** tap to switch all of Surge's internal effects off and on. Hold it for the other modes (no send FX, scene FX only).
   - Formula modulation and wavetable scripts are included (plain Lua).
   - Each Surge track is a full Surge instance, so it's the heaviest engine.
 - All TinyBox engines carry over: classic and unusual drums, physically modelled percussion, slicer, sampler, granular, and the poly, FM, FM4, analog, wavetable, West Coast, phase-distortion, formant and PM voice synths.
