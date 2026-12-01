@@ -1,0 +1,97 @@
+name: Build APK
+
+# Builds a signed APK and attaches it to a GitHub Release.
+# Triggers:
+#  - publishing a Release on github.com with a new tag (the tag push starts the build)
+#  - pushing a tag starting with "v" (e.g. v0.1) - the release is created automatically
+#  - running it by hand from the Actions tab (APK saved as a run artifact)
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore signing key
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_B64" ]; then
+            echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing.keystore"
+            echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/signing.keystore" >> "$GITHUB_ENV"
+          else
+            # No secret yet: sign with a throwaway key so the build still works.
+            # The APK installs fine, but later builds signed with your real key
+            # will need an uninstall first. See GITHUB_SETUP.md step 3.
+            echo "::warning::Secret SIGNING_KEYSTORE_B64 is missing - using a temporary key (see GITHUB_SETUP.md step 3)"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/temp.keystore" -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/temp.keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Fetch Surge XT
+        continue-on-error: true   # without it you still get an APK, just without the Surge XT engine
+        run: bash scripts/fetch-surge.sh
+
+      - name: Build
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          # make the tag safe for file names (e.g. "v0,2" -> "v0.2")
+          SAFE=$(echo "$TAG" | sed 's/,/./g; s/[^A-Za-z0-9._-]/-/g')
+          export VERSION_NAME="$SAFE"
+          chmod +x gradlew
+          set -o pipefail
+          if ./gradlew assembleRelease --no-daemon 2>&1 | tee build-surge.log; then
+            echo "Built with Surge XT"
+          else
+            # Keep you with a working APK: build again without Surge XT and keep the log for fixing it
+            echo "::warning::The build with Surge XT failed, so this APK was built WITHOUT Surge XT. The errors are in the 'surge-build-log' artifact; send it to Claude."
+            grep -n -E "error:|FAILED|undefined reference|fatal" build-surge.log | head -60 > surge-errors.txt || true
+            rm -rf surge app/.cxx app/src/main/assets/surge-data.zip
+            ./gradlew clean assembleRelease --no-daemon
+          fi
+          NAME="TinyStudio-${SAFE:-build-${GITHUB_RUN_NUMBER}}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$NAME"
+          echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Attach APK to the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: ${{ env.APK_NAME }}
+          fail_on_unmatched_files: true
+
+      - name: Keep the Surge XT build log if that part failed
+        if: hashFiles('surge-errors.txt') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: surge-build-log
+          path: |
+            surge-errors.txt
+            build-surge.log
+
+      - name: Keep APK as a downloadable artifact (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinyStudio-apk
+          path: ${{ env.APK_NAME }}

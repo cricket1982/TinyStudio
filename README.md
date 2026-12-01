@@ -1,0 +1,58 @@
+# TinyStudio
+
+A suite of interconnected music modules for an Android tablet. It's built around a step sequencer that sequences everything and a shared mixer. TinyStudio is TinyBox taken apart. Each module has its own page and layout, but they all share one audio engine and one parameter bus. So the sequencer can p-lock anything, and any LFO or mod-matrix slot can reach anything.
+
+## Modules (tabs along the top)
+
+| Module | What it does |
+| --- | --- |
+| **SEQ** | Sequencer hub. Step grid with p-locks, micro-timing, probability, trig conditions, ratchets, chords and per-track length and resolution. An all-tracks overview sits underneath, then a play strip (pads, keys or slices) for live recording. |
+| **PLAY** | Big pads, a two-octave keyboard or 4×4 slice pads, plus an **XY pad** that plays any two parameters of the selected track. It springs back on release or stays put, and writes p-locks while a step is being edited. |
+| **SOUND** | The selected track's engine, with knobs grouped into sections (sources, filter, envelopes, character, mod sources, mix, inserts). A built-in **8-slot mod matrix** sits underneath. |
+| **SAMPLE** | Slicer (transient detection plus slice points you place and drag yourself), one-shot sampler (drag start/end on the waveform) and granular (drag the grain position). |
+| **MIX** | Level, pan, delay/reverb sends, mute/solo, master returns and the pumping bus compressor. |
+| **LFO** | Four global LFOs (synced or free), each with three destinations. They can also be picked as mod-matrix sources. |
+| **FX** | Master chain (delay, reverb, four effect slots) and performance FX pads with an XY filter. |
+| **SONG** | Pattern chain with repeat counts. |
+
+The top bar also holds play, tempo, swing, the 8 tracks (tap to select, hold to change engine, **M** to mute), patterns A–H, FILL and REC.
+
+### P-locks everywhere
+Hold a step in SEQ to edit it. A yellow frame appears, and *every* track knob in SOUND, MIX, PLAY (XY pad) and SAMPLE then writes a lock for that step. Hold a knob, or double-tap it, to clear its lock. Tap **LOCK Sx ✕** in the top bar when you're done.
+
+### Mod matrix (per track)
+There are 8 slots. Each is a source, a target (any sound, mix or insert parameter of the track) and an amount. Amounts are ordinary parameters, so they can be p-locked and even LFO'd.
+
+Sources:
+- **Mod Env**: an AD envelope restarted on every hit (attack and decay are in the *Mod sources* section)
+- **Track LFO**: free-running, with 5 shapes
+- **Velocity**
+- **Note**: relative to C4
+- **Random**: a new value on every hit
+- **LFO 1–4**
+
+## Engines
+- **Serge** (new): a preset-patched slice of a Serge system with 4 voices: an NTO-style oscillator (sine → triangle → saw), a second oscillator (layer, FM or ring), the Wave Multiplier folder, the VCFQ filter (LP/BP/HP/notch) and two DUSG slope generators. Slope 1 is a modulator; Slope 2 is the VCA or low-pass gate.
+  - Patches: Classic, Bongo LPG, Drone, FM Bell, Fold Pluck, Ring Metal, Sub Bass, Noise Perc. Picking a patch sets every knob to its starting values. Every knob stays live after that.
+  - *Cycle* turns a slope into an LFO. *S2 Hold* keeps the VCA open while the note is held.
+  - While a step is p-locked, tapping a patch locks only the wiring for that step.
+- **Surge XT** (new): the real Surge XT synth engine, built into the app, with its 641 factory patches.
+  - SOUND page: browse patches by category with ◀ ▶, or pick from lists.
+  - **QUICK** view: the patch's 8 macros, plus filter, amp envelope, pitch, volume and width. These are offsets from the patch's own settings ("patch" = untouched), so they work with p-locks, the mod matrix and the XY pad.
+  - **DEEP** view: every Surge parameter, grouped by oscillators, mix, filters, envelopes, LFOs, FX and global, for scene A or B. Deep edits aren't saved in projects yet; only the patch choice is.
+  - Formula modulation and wavetable scripts are included (plain Lua).
+  - Each Surge track is a full Surge instance, so it's the heaviest engine.
+- All TinyBox engines carry over: classic and unusual drums, physically modelled percussion, slicer, sampler, granular, and the poly, FM, FM4, analog, wavetable, West Coast, phase-distortion, formant and PM voice synths.
+
+## Building
+- **GitHub:** push a tag like `v0.2` (or publish a Release). The workflow fetches Surge XT, builds a signed APK and attaches it to the release. See `GITHUB_SETUP.md` for the signing secret. Without the secret, the build still works but uses a temporary key.
+  - If the Surge XT part fails to compile, the workflow builds the app again **without** Surge XT, so you still get an APK. A warning appears on the run, and the errors are saved as the `surge-build-log` artifact.
+- **Android Studio:** run `bash scripts/fetch-surge.sh` once (Git Bash on Windows), then open the folder and run. Without that step the app builds without Surge XT.
+- 64-bit ARM only (arm64-v8a), because Surge XT doesn't build for 32-bit.
+
+## Licence
+TinyStudio is free software under the **GNU GPL v3** (see `LICENSE`), because it includes Surge XT.
+
+Surge XT is © the Surge Synth Team and contributors (https://surge-synthesizer.github.io), GPL-3. The factory patches and wavetables are by their respective authors and are distributed with Surge XT.
+
+The app id is `com.tinystudio.app`, so it installs next to TinyBox. It doesn't replace it.

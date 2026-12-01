@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- TinyStudio: a row of steps feeding a patch point -->
+    <path android:fillColor="#FFFF6B5A" android:pathData="M30,52h8v24h-8z" />
+    <path android:fillColor="#FFFFA94D" android:pathData="M41,44h8v32h-8z" />
+    <path android:fillColor="#FFF5E663" android:pathData="M52,58h8v18h-8z" />
+    <path android:fillColor="#FF4FD6C8" android:pathData="M63,48h8v28h-8z" />
+    <path android:fillColor="#FFA884FF" android:pathData="M74,40h4v36h-4z" />
+    <path android:strokeColor="#FFFF7AC8" android:strokeWidth="4" android:fillColor="#00000000"
+        android:pathData="M34,46 C34,26 70,26 70,40" />
+    <path android:fillColor="#FFFF7AC8" android:pathData="M70,40m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+</vector>

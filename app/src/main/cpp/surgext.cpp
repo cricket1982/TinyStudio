@@ -1,0 +1,205 @@
+// TinyStudio - Surge XT engine (implementation). See surgext.h.
+#ifdef TS_WITH_SURGE
+#include "surgext.h"
+#include "SurgeSynthesizer.h"
+#include "SurgeStorage.h"
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+
+static std::string gDataPath;
+static std::atomic<float> gTempo{120.f};
+void surgeSetTempo(float bpm) { gTempo.store(bpm, std::memory_order_relaxed); }
+
+void surgeSetPaths(const std::string &dataPath, const std::string &home) {
+    // Surge looks for its user folder under $HOME/Documents (Linux rules), which Android doesn't set
+    setenv("HOME", home.c_str(), 1);
+    setenv("XDG_DOCUMENTS_DIR", home.c_str(), 1);
+    gDataPath = dataPath;
+}
+
+namespace {
+inline float clamp01(float x) { return x < 0.f ? 0.f : (x > 1.f ? 1.f : x); }
+
+class SurgeXT : public Machine {
+    struct Layer : SurgeSynthesizer::PluginLayer {
+        void surgeParameterUpdated(const SurgeSynthesizer::ID &, float) override {}
+        void surgeMacroUpdated(long, float) override {}
+    };
+    Layer layer;
+    int pos = BLOCK_SIZE;
+    struct Gate { int note = -1; float left = -1.f; };
+    Gate gates[32];
+    static constexpr int kTracked = 19;
+    static constexpr int kIdx[kTracked] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 24, 25, 26, 27, 28, 29, 30};
+    static constexpr float kSpan[kTracked] = {1, 1, 1, 1, 1, 1, 1, 1, .35f, .5f, .4f, .4f, .4f, .5f, .4f, .4f, .25f, .4f, .5f};
+    float orig[kTracked][2] = {};    // the patch's own values (per scene; macros use [0])
+    float lastK[kTracked];
+    int seenPatch = -2;
+public:
+    SurgeSynthesizer *syn = nullptr;
+    std::atomic<int> patchGen{0};      // bumps when a patch has finished loading
+
+    explicit SurgeXT(float sampleRate) {
+        sr = sampleRate;
+        syn = new SurgeSynthesizer(&layer, gDataPath);
+        syn->setSamplerate(sampleRate);
+        syn->time_data.tempo = 120;
+        for (float &k : lastK) k = -1.f;
+    }
+    ~SurgeXT() override { delete syn; }
+    bool isSurge() const override { return true; }
+
+    void loadPatch(int id) {
+        if (id >= 0 && id < (int)syn->storage.patch_list.size()) syn->patchid_queue = id;   // Surge loads it on its own thread
+    }
+
+    Parameter *sceneParam(int k, int sc) {
+        auto &s = syn->storage.getPatch().scene[sc];
+        switch (kIdx[k]) {
+            case 8: return &s.filterunit[0].cutoff;
+            case 9: return &s.filterunit[0].resonance;
+            case 10: return &s.adsr[0].a;
+            case 11: return &s.adsr[0].r;
+            case 24: return &s.adsr[0].d;
+            case 25: return &s.adsr[0].s;
+            case 26: return &s.filterunit[0].envmod;
+            case 27: return &s.adsr[1].d;
+            case 28: return &s.pitch;
+            case 29: return &s.volume;
+            case 30: return &s.width;
+        }
+        return nullptr;
+    }
+
+    void captureOriginals() {
+        for (int k = 0; k < kTracked; ++k) {
+            if (k < 8) orig[k][0] = syn->getMacroParameter01(k);
+            else for (int sc = 0; sc < 2; ++sc) orig[k][sc] = sceneParam(k, sc)->get_value_f01();
+            lastK[k] = -1.f;
+        }
+    }
+
+    // the track's knobs are offsets around the patch's own values; only applied when they change
+    void applyKnobs(const float *p) {
+        for (int k = 0; k < kTracked; ++k) {
+            const float kv = p[kIdx[k]];
+            if (kv == lastK[k]) continue;
+            lastK[k] = kv;
+            const float off = (kv - 0.5f) * 2.f * kSpan[k];
+            if (k < 8) syn->setMacroParameter01(k, clamp01(orig[k][0] + off));
+            else for (int sc = 0; sc < 2; ++sc) sceneParam(k, sc)->set_value_f01(clamp01(orig[k][sc] + off));
+        }
+    }
+
+    // an edit from the SURGE page: if it's a tracked param it becomes the new "patch value"
+    void noteDeepEdit(Parameter *pp) {
+        for (int k = 8; k < kTracked; ++k)
+            for (int sc = 0; sc < 2; ++sc)
+                if (sceneParam(k, sc) == pp) { orig[k][sc] = pp->get_value_f01(); lastK[k] = -1.f; }
+    }
+
+    void trigger(const TrigParams &t) override {
+        static constexpr int kChords[9][4] = {
+            {0, -99, -99, -99}, {0, 4, 7, -99}, {0, 3, 7, -99}, {0, 4, 7, 11}, {0, 3, 7, 10},
+            {0, 5, 7, -99}, {0, 7, -99, -99}, {0, 12, -99, -99}, {0, 4, 7, 10}};
+        const char vel = (char)std::clamp((int)(t.vel * 127.f), 1, 127);
+        auto start = [&](int note) {
+            note = std::clamp(note, 0, 127);
+            syn->playNote(0, (char)note, vel, 0);
+            for (auto &g : gates) if (g.note < 0 || g.note == note) { g.note = note; g.left = t.gateSamples; break; }
+        };
+        const int c = std::clamp(t.chord, 0, 8);
+        for (int k = 0; k < 4; ++k) { const int iv = kChords[c][k]; if (iv >= -12) start(t.note + iv); }
+        for (int k = 1; k < t.nnotes; ++k) if (t.notes[k] >= 0) start(t.notes[k]);
+    }
+    void noteOff(int note) override {
+        for (auto &g : gates) if (g.note == note && g.left < 0) { syn->releaseNote(0, (char)note, 0); g.note = -1; }
+    }
+    void allOff() override {
+        syn->allNotesOff();
+        for (auto &g : gates) g.note = -1;
+    }
+    void render(float *l, float *r, int n, const float *p) override {
+        for (int i = 0; i < n; ++i) {
+            if (pos >= BLOCK_SIZE) {
+                if (!syn->halt_engine && syn->patchid_queue < 0 && (syn->patchid != seenPatch || syn->patchChanged)) {
+                    seenPatch = syn->patchid; syn->patchChanged = false;
+                    captureOriginals();
+                    patchGen.fetch_add(1, std::memory_order_relaxed);
+                }
+                applyKnobs(p);
+                for (auto &g : gates) {
+                    if (g.note < 0 || g.left < 0.f) continue;
+                    g.left -= BLOCK_SIZE;
+                    if (g.left < 0.f) { syn->releaseNote(0, (char)g.note, 0); g.note = -1; }
+                }
+                const float bpm = gTempo.load(std::memory_order_relaxed);
+                syn->time_data.tempo = bpm;
+                syn->time_data.ppqPos += BLOCK_SIZE * bpm / (60.0 * sr);
+                syn->process();
+                pos = 0;
+            }
+            l[i] += syn->output[0][pos];
+            r[i] += syn->output[1][pos];
+            ++pos;
+        }
+    }
+};
+constexpr int SurgeXT::kIdx[SurgeXT::kTracked];
+constexpr float SurgeXT::kSpan[SurgeXT::kTracked];
+
+SurgeXT *sx(Machine *m) { return static_cast<SurgeXT *>(m); }
+std::string clean(std::string s) { for (auto &ch : s) if (ch == '\t' || ch == '\n' || ch == '\r') ch = ' '; return s; }
+}  // namespace
+
+Machine *makeSurgeXT(float sampleRate) {
+    if (gDataPath.empty()) return nullptr;
+    return new SurgeXT(sampleRate);
+}
+
+void surgeQueuePatch(Machine *m, int id) { sx(m)->loadPatch(id); }
+
+void surgeState(Machine *m, int out[3]) {
+    auto *x = sx(m);
+    out[0] = x->syn->patchid;
+    out[1] = x->patchGen.load(std::memory_order_relaxed);
+    out[2] = (x->syn->halt_engine || x->syn->patchid_queue >= 0) ? 1 : 0;
+}
+
+std::vector<std::string> surgePatches(Machine *m) {
+    std::vector<std::string> v;
+    auto &st = sx(m)->syn->storage;
+    v.reserve(st.patch_list.size());
+    for (auto &p : st.patch_list) {
+        std::string cat = (p.category >= 0 && p.category < (int)st.patch_category.size()) ? st.patch_category[p.category].name : "";
+        v.push_back(clean(cat) + "\t" + clean(p.name) + "\t" + clean(p.path.string()));
+    }
+    return v;
+}
+
+std::vector<std::string> surgeMacroNames(Machine *m) {
+    std::vector<std::string> v;
+    for (int k = 0; k < 8; ++k) v.push_back(clean(sx(m)->syn->storage.getPatch().CustomControllerLabel[k]));
+    return v;
+}
+
+std::vector<std::string> surgeParams(Machine *m, int group, int scene) {
+    std::vector<std::string> v;
+    for (auto *p : sx(m)->syn->storage.getPatch().param_ptr) {
+        if (!p || p->ctrlgroup != group || p->ctrltype == ct_none) continue;
+        if (group != cg_GLOBAL && group != cg_FX && p->scene != scene) continue;
+        v.push_back(std::to_string(p->id) + "\t" + clean(p->get_full_name()) + "\t" + std::to_string(p->get_value_f01()) + "\t" +
+                    clean(p->get_display()) + "\t" + (p->is_bipolar() ? "1" : "0"));
+    }
+    return v;
+}
+
+void surgeSetParam(Machine *m, int id, float v) {
+    auto *x = sx(m);
+    auto &pp = x->syn->storage.getPatch().param_ptr;
+    if (id < 0 || id >= (int)pp.size() || !pp[id]) return;
+    x->syn->setParameter01(x->syn->idForParameter(pp[id]), clamp01(v), false, false);
+    x->noteDeepEdit(pp[id]);
+}
+#endif

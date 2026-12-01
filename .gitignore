@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+.idea/
+*.iml
+
+# Surge XT source + packed sounds (fetched by scripts/fetch-surge.sh)
+/surge/
+app/src/main/assets/surge-data.zip
