@@ -69,6 +69,23 @@ object SurgeInfo {
     fun setFx(t: Int, mode: Int, proj: Project) { proj.tracks[t].surgeFx = mode; Native.surgeSetFxMode(t, mode) }
 
     fun slotFor(tr: TrackData, id: Int) = tr.surgeSlots.indexOf(id)
+    fun modId(ptag: Int, src: Int, sc: Int, idx: Int) = 1000000 + ((ptag * 64 + src) * 4 + sc) * 8 + idx
+
+    // ---- Surge modulation routings: remembered in the project once edited
+    private val modsDirty = BooleanArray(TRACKS)
+    fun modsChanged(t: Int) { modsDirty[t] = true }
+    private fun snapshotMods(t: Int, proj: Project) {
+        proj.tracks[t].surgeMods = Native.surgeMods(t).mapNotNull { l ->
+            val f = l.split('\t'); if (f.size < 5) null else "${f[0]},${f[1]},${f[2]},${f[3]},${f[4]}"
+        }
+    }
+    private fun restoreMods(t: Int, saved: List<String>) {
+        for (l in Native.surgeMods(t)) { val f = l.split('\t'); if (f.size >= 4) Native.surgeClearMod(t, f[0].toInt(), f[1].toInt(), f[2].toInt(), f[3].toInt()) }
+        for (l in saved) {
+            val f = l.split(','); if (f.size < 5) continue
+            Native.surgeSetMod(t, f[0].toIntOrNull() ?: continue, f[1].toIntOrNull() ?: continue, f[2].toIntOrNull() ?: 0, f[3].toIntOrNull() ?: 0, f[4].toFloatOrNull() ?: .5f)
+        }
+    }
 
     /** make a Surge parameter p-lockable by giving it a deep slot; returns the slot or -1 if all are used */
     fun assign(t: Int, id: Int, name: String, value: Float, proj: Project): Int {
@@ -101,6 +118,12 @@ object SurgeInfo {
     private fun reattach(t: Int, proj: Project) {
         val tr = proj.tracks[t]
         Native.surgeSetFxMode(t, tr.surgeFx)
+        if (keepSlots[t]) tr.surgeMods?.let { restoreMods(t, it) }
+        else {
+            // a different patch: its routings are its own, so slots pointing at the old patch's routings go
+            tr.surgeMods = null
+            for (k in 0 until SURGE_SLOTS) if (tr.surgeSlots[k] >= 1000000) free(t, k, proj)
+        }
         for (k in 0 until SURGE_SLOTS) {
             val id = tr.surgeSlots[k]; if (id < 0) continue
             if (!keepSlots[t]) { val v = Native.surgeGetParam(t, id); val pi = surgeSlotParam(k); tr.params[pi] = v; Native.setParam(t, pi, v) }
@@ -122,6 +145,7 @@ object SurgeInfo {
         var changed = false
         for (t in 0 until TRACKS) {
             if (!isSurge(proj, t)) continue
+            if (modsDirty[t] && !loading[t]) { modsDirty[t] = false; snapshotMods(t, proj) }
             Native.surgeState(t, st)
             if (st[0] < 0 && st[1] == 0) continue          // engine not swapped in yet
             if (patches.isEmpty()) {

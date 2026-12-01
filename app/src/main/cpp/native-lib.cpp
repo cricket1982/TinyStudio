@@ -312,6 +312,48 @@ JFN(void, surgeSetFxMode)(JNIEnv *, jclass, jint t, jint mode) {
 #endif
 }
 
+JFN(jobjectArray, surgeMods)(JNIEnv *env, jclass, jint t) {
+    std::vector<std::string> v;
+#ifdef TS_WITH_SURGE
+    if (Machine *m = surgeOf(t)) v = surgeMods(m);
+#else
+    (void)t;
+#endif
+    return toJava(env, v);
+}
+JFN(jobjectArray, surgeModSources)(JNIEnv *env, jclass, jint t) {
+    std::vector<std::string> v;
+#ifdef TS_WITH_SURGE
+    if (Machine *m = surgeOf(t)) v = surgeModSources(m);
+#else
+    (void)t;
+#endif
+    return toJava(env, v);
+}
+JFN(jobjectArray, surgeModTargets)(JNIEnv *env, jclass, jint t, jint source, jint scene) {
+    std::vector<std::string> v;
+#ifdef TS_WITH_SURGE
+    if (Machine *m = surgeOf(t)) v = surgeModTargets(m, source, scene);
+#else
+    (void)t; (void)source; (void)scene;
+#endif
+    return toJava(env, v);
+}
+JFN(void, surgeSetMod)(JNIEnv *, jclass, jint t, jint ptag, jint source, jint sc, jint idx, jfloat knob) {
+#ifdef TS_WITH_SURGE
+    if (Machine *m = surgeOf(t)) surgeSetMod(m, ptag, source, sc, idx, knob);
+#else
+    (void)t; (void)ptag; (void)source; (void)sc; (void)idx; (void)knob;
+#endif
+}
+JFN(void, surgeClearMod)(JNIEnv *, jclass, jint t, jint ptag, jint source, jint sc, jint idx) {
+#ifdef TS_WITH_SURGE
+    if (Machine *m = surgeOf(t)) surgeClearMod(m, ptag, source, sc, idx);
+#else
+    (void)t; (void)ptag; (void)source; (void)sc; (void)idx;
+#endif
+}
+
 JFN(void, setModSlot)(JNIEnv *, jclass, jint t, jint slot, jint src, jint dst) {
     if (!gEngine || t < 0 || t >= kTracks || slot < 0 || slot >= kModSlots) return;
     Track &tr = gEngine->tracks[t];

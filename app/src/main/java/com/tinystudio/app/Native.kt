@@ -65,6 +65,12 @@ object Native {
     @JvmStatic external fun surgeSetSlot(track: Int, k: Int, id: Int)
     /** -1 as the patch has it, 0 all FX, 1 no send FX, 2 scene FX only, 3 no FX */
     @JvmStatic external fun surgeSetFxMode(track: Int, mode: Int)
+    /** Surge's modulation routings: "ptag\tsource\tsourceScene\tindex\tknob\tsourceName\ttargetName\ttargetScene" (knob 0.5 = none) */
+    @JvmStatic external fun surgeMods(track: Int): Array<String>
+    @JvmStatic external fun surgeModSources(track: Int): Array<String>
+    @JvmStatic external fun surgeModTargets(track: Int, source: Int, scene: Int): Array<String>
+    @JvmStatic external fun surgeSetMod(track: Int, ptag: Int, source: Int, sourceScene: Int, index: Int, knob: Float)
+    @JvmStatic external fun surgeClearMod(track: Int, ptag: Int, source: Int, sourceScene: Int, index: Int)
 
     /** [0]=playing [1]=pattern [2..9]=step per track [10..17]=trigger counters [18]=peak*1000
      *  [19..26]=track peaks*1000 [27]=song row [28]=song repeat [29]=compressor GR dB*100 [30..33]=LFO values*1000

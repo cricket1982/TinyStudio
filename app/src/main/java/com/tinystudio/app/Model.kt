@@ -552,9 +552,11 @@ class TrackData {
     val surgeSlots = IntArray(SURGE_SLOTS) { -1 }
     val surgeSlotNames = Array(SURGE_SLOTS) { "" }
     var surgeFx = -1
+    /** Surge modulation routings ("ptag,source,scene,index,knob"), only kept once you've edited them */
+    var surgeMods: List<String>? = null
     fun setMachineDefaults(m: Int) {
         machine = m
-        surgeSlots.fill(-1); surgeSlotNames.fill(""); surgeFx = -1; surgePatch = null
+        surgeSlots.fill(-1); surgeSlotNames.fill(""); surgeFx = -1; surgePatch = null; surgeMods = null
         for (i in 0 until 12) params[i] = Defs.paramDefault(m, i)
         for (i in 24 until 40) params[i] = Defs.paramDefault(m, i)
         if (Defs.isPatchEngine(m)) applyPatch(Defs.sergePatch(params[0]))
@@ -712,6 +714,7 @@ class Project {
             tr.surgePatch?.let { j.put("surgePatch", it) }
             if (tr.surgeSlots.any { it >= 0 }) { j.put("surgeSlots", JSONArray(tr.surgeSlots.toList())); j.put("surgeSlotNames", JSONArray(tr.surgeSlotNames.toList())) }
             if (tr.surgeFx >= 0) j.put("surgeFx", tr.surgeFx)
+            tr.surgeMods?.let { j.put("surgeMods", JSONArray(it)) }
             ta.put(j)
         }
         o.put("tracks", ta)
@@ -788,6 +791,7 @@ class Project {
                     j.optJSONArray("surgeSlots")?.let { a -> for (k in 0 until minOf(SURGE_SLOTS, a.length())) tr.surgeSlots[k] = a.getInt(k) }
                     j.optJSONArray("surgeSlotNames")?.let { a -> for (k in 0 until minOf(SURGE_SLOTS, a.length())) tr.surgeSlotNames[k] = a.getString(k) }
                     tr.surgeFx = j.optInt("surgeFx", -1)
+                    tr.surgeMods = j.optJSONArray("surgeMods")?.let { a -> List(a.length()) { a.getString(it) } }
                     j.optJSONArray("modSrc")?.let { a -> for (k in 0 until minOf(MOD_SLOTS, a.length())) tr.modSrc[k] = a.getInt(k).coerceIn(0, Defs.modSources.size - 1) }
                     j.optJSONArray("modDst")?.let { a -> for (k in 0 until minOf(MOD_SLOTS, a.length())) tr.modDst[k] = a.getInt(k).coerceIn(-1, 47) }
                 }

@@ -30,5 +30,14 @@ float surgeGetParam(Machine *m, int id);
 constexpr int kSurgeSlots = 13;
 inline int surgeSlotParam(int k) { return k < 9 ? 31 + k : 60 + (k - 9); }   // track param index of deep slot k
 void surgeSetSlot(Machine *m, int k, int paramId);  // -1 = free
-void surgeSetFxMode(Machine *m, int mode);          // -1 = as the patch has it, 0 all FX, 1 no sends, 2 scene FX only, 3 no FX
+void surgeSetFxMode(Machine *m, int mode);
+
+// Surge's own modulation routings (LFOs, envelopes, macros... -> parameters). Depths are "knob" values
+// 0..1 with 0.5 = none. A routing can also live in a deep slot: its id is surgeModId(...).
+std::vector<std::string> surgeMods(Machine *m);      // "ptag\tsource\tsourceScene\tindex\tknob\tsourceName\ttargetName\ttargetScene"
+std::vector<std::string> surgeModSources(Machine *m);   // "source\tname" in Surge's display order
+std::vector<std::string> surgeModTargets(Machine *m, int source, int scene);   // "ptag\tgroup\tname"
+void surgeSetMod(Machine *m, int ptag, int source, int sourceScene, int index, float knob);
+void surgeClearMod(Machine *m, int ptag, int source, int sourceScene, int index);
+inline int surgeModId(int ptag, int source, int sourceScene, int index) { return 1000000 + ((ptag * 64 + source) * 4 + sourceScene) * 8 + index; }          // -1 = as the patch has it, 0 all FX, 1 no sends, 2 scene FX only, 3 no FX
 #endif
