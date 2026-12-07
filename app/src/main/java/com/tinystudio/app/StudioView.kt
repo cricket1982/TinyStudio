@@ -79,7 +79,7 @@ class StudioView(val app: MainActivity) : View(app) {
 
     // ---------------------------------------------------------------- modules
     val modules: List<Module> = listOf(
-        SeqModule(this), PlayModule(this), SoundModule(this), SampleModule(this),
+        SeqModule(this), PlayModule(this), ArpModule(this), SoundModule(this), SampleModule(this),
         MixModule(this), LfoModule(this), FxModule(this), SongModule(this))
     var current = 0
 
@@ -458,7 +458,7 @@ class StudioView(val app: MainActivity) : View(app) {
 
     fun onMachineChanged() { editStep = -1; modules.forEach { it.onTrackChanged() }; invalidate() }
     fun onProjectLoaded() { editStep = -1; curPattern = 0; modules.forEach { it.onTrackChanged() }; invalidate() }
-    fun releaseAll() { (modules[6] as FxModule).releaseFx() }
+    fun releaseAll() { modules.filterIsInstance<FxModule>().forEach { it.releaseFx() } }
 
     // ================================================================ touch
     private class Touch(val ctl: Ctl, val x0: Float, val y0: Float, val start: Float, val t0: Long) {

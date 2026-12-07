@@ -82,12 +82,35 @@ void Engine::handleCmd(const Cmd &c) {
             std::memcpy(tp.p, tr.base, sizeof(tp.p));
             tp.vel = c.v; tp.note = c.b; tp.chord = 0; tp.gateSamples = -1.f;
             tp.notes[0] = c.b; tp.nnotes = 1;
+            if (tr.arpCfg.on.load(std::memory_order_relaxed)) {
+                // live arp: held keys are the notes; HOLD latches them until a fresh set is played
+                arp::State &A = tr.arp;
+                if (!A.running || !A.live || (A.nheld == 0 && A.latchedRelease)) { A.nin = 0; A.nheld = 0; A.latchedRelease = false; }
+                if (A.nheld < arp::State::kMaxIn) A.held[A.nheld++] = c.b;
+                bool have = false; for (int k = 0; k < A.nin; ++k) have |= A.in[k] == c.b;
+                if (!have && A.nin < arp::State::kMaxIn) A.in[A.nin++] = c.b;
+                arp::build(A, tr.arpCfg);
+                if (!A.running || !A.live) arp::start(A, tr.arpCfg, tp, 0, -1, true, sr, bpm.load());
+                else A.tp = tp, A.tp.nnotes = 1;
+                break;
+            }
             emit(c.a, tp, 0);
             break;
         }
         case C_NOTE_OFF: {
             if (c.a < 0 || c.a >= kTracks || nev >= kMaxEv) break;
             Ev &e = evs[nev++]; e.track = c.a; e.offset = 0; e.tp.note = c.b; e.tp.vel = -1.f; // vel<0 marks note-off
+            arp::State &A = tracks[c.a].arp;
+            if (A.live) {
+                int w = 0; for (int k = 0; k < A.nheld; ++k) if (A.held[k] != c.b) A.held[w++] = A.held[k];
+                A.nheld = w;
+                if (tracks[c.a].arpCfg.hold.load(std::memory_order_relaxed)) { if (A.nheld == 0) A.latchedRelease = true; }
+                else {
+                    w = 0; for (int k = 0; k < A.nin; ++k) if (A.in[k] != c.b) A.in[w++] = A.in[k];
+                    A.nin = w;
+                    if (A.nin == 0) A.running = false; else arp::build(A, tracks[c.a].arpCfg);
+                }
+            }
             break;
         }
         case C_SET_MACHINE: {
@@ -106,7 +129,7 @@ void Engine::handleCmd(const Cmd &c) {
             break;
         }
         case C_PANIC:
-            for (auto &tr : tracks) if (tr.mach) tr.mach->allOff();
+            for (auto &tr : tracks) { tr.arp.running = false; tr.arp.nheld = 0; if (tr.mach) tr.mach->allOff(); }
             break;
         case C_SURGE_PATCH:
 #ifdef TS_WITH_SURGE
@@ -127,7 +150,7 @@ void Engine::snapshotClock(long long frame) {
 
 void Engine::stopNow() {
     playing.store(false);
-    for (auto &tr : tracks) { tr.ratchLeft = 0; tr.curStep.store(-1); if (tr.mach) tr.mach->allOff(); }
+    for (auto &tr : tracks) { tr.ratchLeft = 0; tr.curStep.store(-1); if (!tr.arp.live) tr.arp.running = false; if (tr.mach) tr.mach->allOff(); }
 }
 
 void Engine::emit(int t, const TrigParams &tp, int offset, int kind) {
@@ -199,12 +222,46 @@ void Engine::fireStep(int t, long long k, int offset, int mult) {
     tp.notes[0] = s.note; tp.nnotes = 1;
     for (int k = 0; k < 3; ++k) if (s.extra[k] >= 0) tp.notes[tp.nnotes++] = s.extra[k];
     tp.gateSamples = std::max(1.f, s.len * sps);
+    if (tr.arpCfg.on.load(std::memory_order_relaxed) && !(tr.arp.live && tr.arp.running)) {
+        // the step's notes feed the arp; it runs for the step's length (HOLD: until the next trig)
+        arp::setFromTrig(tr.arp, tp);
+        arp::build(tr.arp, tr.arpCfg);
+        const bool hold = tr.arpCfg.hold.load(std::memory_order_relaxed) != 0;
+        arp::start(tr.arp, tr.arpCfg, tp, offset, hold ? -1.0 : (double)tp.gateSamples, false, sr, bpm.load());
+        tr.ratchLeft = 0;
+        return;
+    }
     int rat = std::clamp((int)s.ratchet, 1, 8);
     if (rat > 1) {
         tp.gateSamples = std::min(tp.gateSamples, sps / rat * 0.8f);
         tr.ratchLeft = rat - 1; tr.ratchInterval = sps / rat; tr.ratchCount = tr.ratchInterval; tr.ratchTP = tp;
     } else tr.ratchLeft = 0;
     emit(t, tp, offset);
+}
+
+void Engine::arpRebuild(int t) { arp::build(tracks[t].arp, tracks[t].arpCfg); }
+
+void Engine::runArps(int n) {
+    const float b = bpm.load();
+    for (int t = 0; t < kTracks; ++t) {
+        Track &tr = tracks[t];
+        arp::State &A = tr.arp;
+        if (!A.running) continue;
+        if (!tr.arpCfg.on.load(std::memory_order_relaxed)) { A.running = false; continue; }
+        if (A.live && A.nheld == 0 && !tr.arpCfg.hold.load(std::memory_order_relaxed)) { A.running = false; continue; }
+        if (A.builtMode != tr.arpCfg.mode.load(std::memory_order_relaxed) || A.builtOct != tr.arpCfg.oct.load(std::memory_order_relaxed)) arp::build(A, tr.arpCfg);
+        const bool muted = tr.mute.load(std::memory_order_relaxed) && !A.live;
+        arp::run(A, tr.arpCfg, n, sr, b,
+            [&](int off, int note, float gs) {
+                if (muted) return;
+                TrigParams tp = A.tp;
+                tp.note = note; tp.notes[0] = note; tp.nnotes = 1; tp.chord = 0; tp.gateSamples = gs;
+                emit(t, tp, off);
+            },
+            [&]() { return rng.uni(); });
+    }
+    // arp notes were added after the sequencer's events: keep each block's events in time order
+    std::stable_sort(evs, evs + nev, [](const Ev &a, const Ev &b) { return a.offset < b.offset; });
 }
 
 void Engine::runSequencer(int n) {
@@ -385,6 +442,7 @@ void Engine::process(float *out, int frames) {
         Cmd c;
         while (cmds.pop(c)) handleCmd(c);
         runSequencer(n);
+        runArps(n);
         runLfos(n);
         g_insertSps.store(sr * 60.f / (bpm.load() * 4.f), std::memory_order_relaxed);
 #ifdef TS_WITH_SURGE

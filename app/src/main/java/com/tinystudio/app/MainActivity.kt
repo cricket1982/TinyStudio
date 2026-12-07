@@ -189,10 +189,11 @@ class MainActivity : Activity() {
                 if (g == 0) { l.dest[slot] = -1; project.pushLfo(k); done(); return@setItems }
                 val opts: List<Pair<Int, String>> = if (g <= TRACKS) {
                     val t = g - 1
-                    (0 until TRACK_PARAMS).map { i -> (t * DEST_STRIDE + i) to project.paramName(t, i) }.filter { it.second.isNotEmpty() }
+                    (0 until TRACK_PARAMS).map { i -> (t * DEST_STRIDE + i) to project.paramName(t, i) }.filter { it.second.isNotEmpty() } + emptyInsertHints(t)
                 } else (0 until MASTER_PARAMS).map { i -> (1000 + i) to project.masterParamName(i) }.filter { it.second.isNotEmpty() }
                 AlertDialog.Builder(this).setTitle(groups[g])
                     .setItems(opts.map { it.second }.toTypedArray()) { _, w ->
+                        if (opts[w].first == -2) { toast("Load an insert effect for this track on the MIX page, then its knobs appear here"); return@setItems }
                         l.dest[slot] = opts[w].first
                         if (l.depth[slot] == 0f) l.depth[slot] = .5f
                         project.pushLfo(k); done()
@@ -285,9 +286,10 @@ class MainActivity : Activity() {
     }
 
     fun chooseModDest(t: Int, k: Int, done: () -> Unit) {
-        val opts = listOf(-1 to "— none —") + trackParamList(t, false).filter { it.first < 48 }
+        val opts = listOf(-1 to "— none —") + trackParamList(t, false).filter { it.first < 48 } + emptyInsertHints(t)
         AlertDialog.Builder(this).setTitle("Track ${t + 1} · mod slot ${k + 1} target")
             .setItems(opts.map { it.second }.toTypedArray()) { _, w ->
+                if (opts[w].first == -2) { toast("Load an insert effect for this track on the MIX page, then its knobs appear here"); return@setItems }
                 val tr = project.tracks[t]
                 tr.modDst[k] = opts[w].first
                 if (tr.modDst[k] >= 0 && tr.modSrc[k] == 0) tr.modSrc[k] = 1
@@ -295,6 +297,10 @@ class MainActivity : Activity() {
                 project.pushMod(t, k); done()
             }.setNegativeButton("Cancel", null).show()
     }
+
+    /** list rows explaining where the insert-effect targets are when a slot is empty (id -2 = not selectable) */
+    private fun emptyInsertHints(t: Int): List<Pair<Int, String>> =
+        (0 until 2).filter { project.tracks[t].insType[it] == 0 }.map { -2 to "Insert ${if (it == 0) "A" else "B"}: empty — load an effect on the MIX page to modulate it" }
 
     fun pickFromList(title: String, items: List<String>, done: (Int) -> Unit) {
         AlertDialog.Builder(this).setTitle(title)

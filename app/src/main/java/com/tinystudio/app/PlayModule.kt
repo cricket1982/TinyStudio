@@ -47,6 +47,11 @@ class PlayModule(s: StudioView) : Module(s) {
             s.btn(c, RectF(a.left + 44f * u, a.top, a.left + 52f * u, hb), "OCT −", ts = 1.8f) { s.octave = (s.octave - 1).coerceAtLeast(0) }
             s.btn(c, RectF(a.left + 52.5f * u, a.top, a.left + 60.5f * u, hb), "OCT +", ts = 1.8f) { s.octave = (s.octave + 1).coerceAtMost(7) }
         }
+        // quick arp switches (full settings on the ARP page)
+        val ar = proj.tracks[t].arp
+        s.btn(c, RectF(split - 21f * u, a.top, split - 11.5f * u, hb), if (ar.on) "ARP ${Defs.arpRates[ar.rate]}" else "ARP", ar.on, onCol = col, ts = 1.7f, id = "PARP",
+            long = { s.switchTo(s.modules.indexOfFirst { it is ArpModule }) }) { ar.on = !ar.on; ar.push(t) }
+        s.btn(c, RectF(split - 11f * u, a.top, split - u, hb), "HOLD", ar.hold, onCol = col, ts = 1.7f, id = "PARPH") { ar.hold = !ar.hold; ar.push(t) }
         val surf = RectF(a.left, hb + u, split - u, a.bottom)
         when (m) {
             1 -> {

@@ -1,5 +1,6 @@
 // TinyStudio - engine: sequencer hub, tracks, mod matrix, mixer, master FX
 #pragma once
+#include "arp.h"
 #include "machines.h"
 #include "inserts.h"
 #include <atomic>
@@ -107,6 +108,9 @@ struct Track {
     float lastVel = 0.f, lastNote = 0.f, lastRnd = 0.f;
     std::atomic<float> envOut{0.f};
     bool lpre = false;   // PRE for lock conditions
+    // ---- arpeggiator
+    arp::Settings arpCfg;
+    arp::State arp;
 };
 
 struct Delay {
@@ -197,6 +201,8 @@ private:
     void handleCmd(const Cmd &c);
     void runSequencer(int n);
     void fireStep(int t, long long k, int offset, int mult);
+    void runArps(int n);
+    void arpRebuild(int t);
     void emit(int t, const TrigParams &tp, int offset, int kind = 0);
     bool condPasses(int t, int prob, int cond, int loop, bool &pre, bool neighbourPre);
     void stopNow();

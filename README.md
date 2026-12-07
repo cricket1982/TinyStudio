@@ -81,3 +81,14 @@ Mutable Instruments' Plaits macro-oscillator (MIT licence, vendored in `app/src/
 - **Envelope →** knobs are Plaits' attenuverters: how much the internal decay envelope moves Timbre, Morph and pitch.
 - **Output**: Aux Mix fades from OUT to the model's AUX output; Width puts OUT left and AUX right.
 - **Voice**: glide, velocity to timbre and level, 1-4 voices, stereo spread, level.
+
+## Arpeggiator (v0.8)
+Every track has its own arp, on the ARP page (quick ARP / HOLD buttons on the PLAY page too; long-press ARP to jump to the page).
+- **From the sequencer**: a step's note, chord type and any recorded chord notes are arpeggiated for the step's length (LEN). With HOLD it keeps going until the track's next trig.
+- **From the keyboard**: the keys you hold are arpeggiated; HOLD latches them until you play a fresh set.
+- **Modes**: Up, Down, Up-Down, Down-Up, Up+Down (repeats the ends), Converge, Diverge, Thumb, Pinky, As played, Random, Walk, Chord.
+- **Rates**: straight 1/1–1/64, dotted, triplets, odd tuplets (5:4, 7:4, 9:8, 11:8), odd lengths (5/8, 5/16, 7/16, 5/32, 7/32), N per bar (5, 7, 9, 11, 13) and irrational (φ and √2 per beat, π per bar).
+- **Octaves** 1–4, **Gate** length, **Ramp** (accelerate or slow down through each cycle, bouncing-ball style), **Repeats** per note.
+- Each arp note restarts the track's mod envelope and updates the Velocity / Note / Random mod sources, and uses the step's p-locks.
+
+Insert effects (MIX page) appear as mod-matrix and LFO targets once an effect is loaded in the slot; empty slots are listed with a hint.

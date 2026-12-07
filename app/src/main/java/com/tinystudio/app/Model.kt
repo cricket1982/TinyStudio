@@ -438,6 +438,20 @@ object Defs {
         sl(.2f, .6f, .35f, .3f, 1, .35f, .5f, .1f, .4f, 1, .55f, floatArrayOf(.01f, .4f, .5f, .5f), floatArrayOf(.65f, .5f, .65f), sub = .6f),
     )
 
+    // ---------------------------------------------------------------- arpeggiator (order matches arp.h)
+    val arpModes = listOf("Up", "Down", "Up-Down", "Down-Up", "Up+Down", "Converge", "Diverge", "Thumb", "Pinky", "As played", "Random", "Walk", "Chord")
+    /** rate names, grouped for the ARP page; flat index matches arp::kRates */
+    val arpRateGroups: List<Pair<String, List<String>>> = listOf(
+        "Straight" to listOf("1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64"),
+        "Dotted" to listOf("1/2.", "1/4.", "1/8.", "1/16."),
+        "Triplet" to listOf("1/4T", "1/8T", "1/16T", "1/32T"),
+        "Tuplets" to listOf("5:4 ⅛", "5:4 ¹⁄₁₆", "7:4 ⅛", "7:4 ¹⁄₁₆", "9:8 ¹⁄₁₆", "11:8 ¹⁄₁₆"),
+        "Odd lengths" to listOf("5/8", "5/16", "7/16", "5/32", "7/32"),
+        "Per bar" to listOf("5 / bar", "7 / bar", "9 / bar", "11 / bar", "13 / bar"),
+        "Irrational" to listOf("φ / beat", "√2 / beat", "π / bar"),
+    )
+    val arpRates: List<String> = arpRateGroups.flatMap { it.second }
+
     // ---------------------------------------------------------------- Plaits (Mutable Instruments)
     /** name, then what HARMONICS / TIMBRE / MORPH do on that model (from the Plaits manual) */
     val plaitsModels: List<List<String>> = listOf(
@@ -591,7 +605,22 @@ class PatternData {
     }
 }
 
+/** per-track arpeggiator settings (not p-lockable) */
+class ArpData {
+    var on = false; var mode = 0; var rate = 4; var oct = 1; var gate = 50; var ramp = 50; var reps = 1; var hold = false
+    fun push(t: Int) = Native.setArp(t, if (on) 1 else 0, mode, rate, oct, gate, ramp, reps, if (hold) 1 else 0)
+    fun toJson() = JSONObject().put("on", on).put("mode", mode).put("rate", rate).put("oct", oct).put("gate", gate)
+        .put("ramp", ramp).put("reps", reps).put("hold", hold)
+    fun fromJson(j: JSONObject) {
+        on = j.optBoolean("on"); mode = j.optInt("mode").coerceIn(0, Defs.arpModes.size - 1)
+        rate = j.optInt("rate", 4).coerceIn(0, Defs.arpRates.size - 1); oct = j.optInt("oct", 1).coerceIn(1, 4)
+        gate = j.optInt("gate", 50).coerceIn(5, 100); ramp = j.optInt("ramp", 50).coerceIn(0, 100)
+        reps = j.optInt("reps", 1).coerceIn(1, 8); hold = j.optBoolean("hold")
+    }
+}
+
 class TrackData {
+    val arp = ArpData()
     var machine = 0
     val params = FloatArray(TRACK_PARAMS) { i -> Defs.paramDefault(0, i).let { d -> if (i in 48..59) d else .5f } }
     /** mod matrix: source (Defs.modSources index) and destination track param (-1 = none) per slot */
@@ -738,6 +767,7 @@ class Project {
         Native.setInsert(t, 0, tr.insType[0]); Native.setInsert(t, 1, tr.insType[1])
         Native.setSlices(t, tr.slices)
         for (k in 0 until MOD_SLOTS) Native.setModSlot(t, k, tr.modSrc[k], tr.modDst[k])
+        tr.arp.push(t)
         if (withMachine && tr.machine == SURGEXT) SurgeInfo.requestPatch(t, tr.surgePatch)
     }
     fun pushMod(t: Int, k: Int) { val tr = tracks[t]; Native.setModSlot(t, k, tr.modSrc[k], tr.modDst[k]) }
@@ -774,6 +804,7 @@ class Project {
             j.put("slices", JSONArray(tr.slices.toList()))
             j.put("sliceSens", tr.sliceSens.toDouble())
             j.put("modSrc", JSONArray(tr.modSrc.toList())); j.put("modDst", JSONArray(tr.modDst.toList()))
+            j.put("arp", tr.arp.toJson())
             tr.surgePatch?.let { j.put("surgePatch", it) }
             if (tr.surgeSlots.any { it >= 0 }) { j.put("surgeSlots", JSONArray(tr.surgeSlots.toList())); j.put("surgeSlotNames", JSONArray(tr.surgeSlotNames.toList())) }
             if (tr.surgeFx >= 0) j.put("surgeFx", tr.surgeFx)
@@ -860,6 +891,7 @@ class Project {
                     tr.surgeMods = j.optJSONArray("surgeMods")?.let { a -> List(a.length()) { a.getString(it) } }
                     j.optJSONArray("modSrc")?.let { a -> for (k in 0 until minOf(MOD_SLOTS, a.length())) tr.modSrc[k] = a.getInt(k).coerceIn(0, Defs.modSources.size - 1) }
                     j.optJSONArray("modDst")?.let { a -> for (k in 0 until minOf(MOD_SLOTS, a.length())) tr.modDst[k] = a.getInt(k).coerceIn(-1, 47) }
+                    j.optJSONObject("arp")?.let { tr.arp.fromJson(it) } ?: run { tr.arp.fromJson(JSONObject()) }
                 }
             }
             o.optJSONArray("patterns")?.let { pa ->
