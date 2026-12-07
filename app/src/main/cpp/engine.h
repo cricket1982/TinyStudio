@@ -46,6 +46,9 @@ struct Step {
     int8_t micro = 0;   // -12..12 in 1/24ths of a step
     float len = 1.f;    // gate length in steps (synth)
     int8_t extra[3] = {-1, -1, -1}; // extra chord notes recorded from the keyboard (-1 = none)
+    // chance + condition for the step's p-locks (separate from the note's own prob / cond)
+    uint8_t lprob = 100, lcond = 0;
+    uint8_t lflags = 0;   // bit0: roll each lock separately, bit1: lock-only step (changes the sound, no new note)
     float lock[kTrackParams];
     Step() { for (float &l : lock) l = -1.f; }
 };
@@ -103,6 +106,7 @@ struct Track {
     float modEnv = 0.f; int modEnvStage = 0; double modLfoPh = 0; float modLfoSh = 0.f, modLfoVal = 0.f;
     float lastVel = 0.f, lastNote = 0.f, lastRnd = 0.f;
     std::atomic<float> envOut{0.f};
+    bool lpre = false;   // PRE for lock conditions
 };
 
 struct Delay {
@@ -193,7 +197,8 @@ private:
     void handleCmd(const Cmd &c);
     void runSequencer(int n);
     void fireStep(int t, long long k, int offset, int mult);
-    void emit(int t, const TrigParams &tp, int offset);
+    void emit(int t, const TrigParams &tp, int offset, int kind = 0);
+    bool condPasses(int t, int prob, int cond, int loop, bool &pre, bool neighbourPre);
     void stopNow();
     float clickEnv = 0.f, clickPh = 0.f, clickFreq = 1000.f; long long lastClickBeat = -1; int clickAt = -1;
     long long lastBoundary = -1;
@@ -201,7 +206,7 @@ private:
 
     double songPos = 0; long long patStart = 0;
     Rng rng{12345};
-    struct Ev { int track; int offset; TrigParams tp; };
+    struct Ev { int track; int offset; TrigParams tp; int kind = 0; };   // kind 1 = lock-only (no trigger)
     static constexpr int kMaxEv = 256;
     Ev evs[kMaxEv]; int nev = 0;
     float tbufL[256], tbufR[256];

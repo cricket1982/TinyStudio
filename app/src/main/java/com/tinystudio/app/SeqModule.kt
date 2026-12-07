@@ -18,16 +18,19 @@ class SeqModule(s: StudioView) : Module(s) {
 
     override fun onTrackChanged() { if (page * 16 >= s.pat.len[s.selTrack]) page = 0 }
 
-    private val stepNames = listOf("VEL", "PROB", "COND", "MICRO", "RATCH", "NOTE", "LEN", "CHORD")
+    private val stepNames = listOf("VEL", "PROB", "COND", "MICRO", "RATCH", "NOTE", "LEN", "CHORD", "LOCK %", "LOCK COND")
     private fun range(k: Int): IntRange = when (k) {
         0 -> 1..127; 1 -> 0..100; 2 -> 0 until Defs.conditions.size; 3 -> -12..12; 4 -> 1..8
-        5 -> if (s.def.kind == Kind.SLICER) 0..63 else 0..127; 6 -> 1..64; else -> 0 until Defs.chords.size
+        5 -> if (s.def.kind == Kind.SLICER) 0..63 else 0..127; 6 -> 1..64; 7 -> 0 until Defs.chords.size
+        8 -> 0..100; else -> 0 until Defs.conditions.size
     }
     private fun getK(st: StepData, k: Int): Int = when (k) {
-        0 -> st.vel; 1 -> st.prob; 2 -> st.cond; 3 -> st.micro; 4 -> st.ratchet; 5 -> st.note; 6 -> (st.len * 4).roundToInt(); else -> st.chord
+        0 -> st.vel; 1 -> st.prob; 2 -> st.cond; 3 -> st.micro; 4 -> st.ratchet; 5 -> st.note; 6 -> (st.len * 4).roundToInt(); 7 -> st.chord
+        8 -> st.lprob; else -> st.lcond
     }
     private fun setK(st: StepData, k: Int, v: Int) {
-        when (k) { 0 -> st.vel = v; 1 -> st.prob = v; 2 -> st.cond = v; 3 -> st.micro = v; 4 -> st.ratchet = v; 5 -> st.note = v; 6 -> st.len = v / 4f; else -> st.chord = v }
+        when (k) { 0 -> st.vel = v; 1 -> st.prob = v; 2 -> st.cond = v; 3 -> st.micro = v; 4 -> st.ratchet = v; 5 -> st.note = v; 6 -> st.len = v / 4f; 7 -> st.chord = v
+            8 -> st.lprob = v; else -> st.lcond = v }
     }
     private fun textK(st: StepData, k: Int): String = when (k) {
         1 -> "${st.prob}%"; 2 -> Defs.conditions[st.cond]
@@ -37,6 +40,7 @@ class SeqModule(s: StudioView) : Module(s) {
             (if (st.noteCount() > 1) " +${st.noteCount() - 1}" else "")
         6 -> { val l = st.len; if (l == l.toInt().toFloat()) "${l.toInt()}" else "$l" }
         7 -> if (s.def.kind == Kind.SYNTH || s.def.kind == Kind.GRAIN) Defs.chords[st.chord] else "—"
+        8 -> "${st.lprob}%"; 9 -> Defs.conditions[st.lcond]
         else -> "${getK(st, k)}"
     }
 
@@ -86,14 +90,16 @@ class SeqModule(s: StudioView) : Module(s) {
                 ed.centerX(), ed.centerY() + .7f * u, 1.9f, Theme.sub)
         } else {
             val st = pat.steps[t][s.editStep]
-            val sw = (x1 - x0) / 10f
-            for (k in 0 until 8) {
+            val sw = (x1 - x0) / 12f
+            val hasLocks = st.hasLocks()
+            for (k in 0 until 10) {
                 val rg = range(k); val v = getK(st, k)
                 val frac = (v - rg.first).toFloat() / max(1, rg.last - rg.first)
                 val poly = s.def.kind == Kind.SYNTH || s.def.kind == Kind.GRAIN
-                val active = when (k) { 7 -> poly; 6 -> poly || s.def.kind == Kind.SLICER || s.tr.machine == 20; 5 -> s.def.kind != Kind.DRUM || s.tr.machine == 8 || s.tr.machine == 20; else -> true }
+                val active = when (k) { 8, 9 -> hasLocks; 7 -> poly && !st.lockOnly; 6 -> (poly || s.def.kind == Kind.SLICER || s.tr.machine == 20) && !st.lockOnly
+                    5 -> (s.def.kind != Kind.DRUM || s.tr.machine == 8 || s.tr.machine == 20) && !st.lockOnly; else -> !st.lockOnly }
                 val kr = RectF(x0 + k * sw, y, x0 + (k + 1) * sw, edB)
-                s.drawKnobArt(c, kr, stepNames[k], frac, textK(st, k), Theme.lock, active, false, k == 3)
+                s.drawKnobArt(c, kr, stepNames[k], frac, textK(st, k), if (k >= 8) Theme.orange else Theme.lock, active, false, k == 3)
                 val h = s.hot(kr, "SK$k")
                 val span = (rg.last - rg.first).coerceAtLeast(1)
                 h.get = { v.toFloat() }; h.sens = (30f * u / span).coerceIn(.6f * u, 3f * u); h.min = rg.first.toFloat(); h.max = rg.last.toFloat()
@@ -103,11 +109,20 @@ class SeqModule(s: StudioView) : Module(s) {
                     if (s.editStep >= 0 && getK(stp, k) != iv) { setK(stp, k, iv); stp.on = true; proj.pushStepFields(s.curPattern, s.selTrack, s.editStep) }
                 }
             }
-            s.btn(c, RectF(x0 + 8 * sw + .5f * u, y + 1.5f * u, x0 + 9 * sw - .5f * u, edB - 1.5f * u), "CLR\nLOCKS", ts = 1.8f) {
+            // lock options: each lock rolls separately / lock-only step (moves the sound without a new note)
+            val half = (edB - y - 1.4f * u) / 2f
+            val c10 = RectF(x0 + 10 * sw + .4f * u, y + .5f * u, x0 + 11 * sw - .4f * u, y + .5f * u + half)
+            s.btn(c, c10, "EACH LOCK\nROLLS", st.lsep, onCol = Theme.orange, ts = 1.5f, id = "LSEP") {
+                st.lsep = !st.lsep; proj.pushStepFields(s.curPattern, t, s.editStep) }
+            s.btn(c, RectF(c10.left, c10.bottom + .4f * u, c10.right, edB - .5f * u), "LOCK\nONLY", st.lockOnly, onCol = Theme.orange, ts = 1.5f, id = "LONLY") {
+                st.lockOnly = !st.lockOnly; st.on = true; proj.pushStepFields(s.curPattern, t, s.editStep)
+                if (st.lockOnly) app.toast("Lock-only: this step changes the sound without playing a note") }
+            val c11 = RectF(x0 + 11 * sw + .4f * u, y + .5f * u, x1 - .4f * u, y + .5f * u + half)
+            s.btn(c, c11, "CLR\nLOCKS", ts = 1.5f) {
                 for (k in 0 until TRACK_PARAMS) st.lock[k] = -1f
                 proj.pushStep(s.curPattern, t, s.editStep)
             }
-            s.btn(c, RectF(x0 + 9 * sw + .5f * u, y + 1.5f * u, x1 - .5f * u, edB - 1.5f * u), "DONE", true, onCol = Theme.lock) { s.editStep = -1 }
+            s.btn(c, RectF(c11.left, c11.bottom + .4f * u, c11.right, edB - .5f * u), "DONE", true, onCol = Theme.lock, ts = 1.7f) { s.editStep = -1 }
         }
         y = edB + u
 
@@ -147,11 +162,13 @@ class SeqModule(s: StudioView) : Module(s) {
         val t = s.selTrack
         val st = s.pat.steps[t][i]
         val inLen = i < len
-        s.fill.color = when { !inLen -> 0xFF17181B.toInt(); st.on -> col; cell % 4 == 0 -> 0xFF2E3138.toInt(); else -> Theme.panel2 }
-        if (st.on && inLen) s.fill.alpha = 90 + (st.vel * 165 / 127)
-        val shift = if (st.on) st.micro / 24f * r.width() * .5f else 0f
+        val lockOnly = st.on && st.lockOnly
+        s.fill.color = when { !inLen -> 0xFF17181B.toInt(); lockOnly -> Theme.panel2; st.on -> col; cell % 4 == 0 -> 0xFF2E3138.toInt(); else -> Theme.panel2 }
+        if (st.on && inLen && !lockOnly) s.fill.alpha = 90 + (st.vel * 165 / 127)
+        val shift = if (st.on && !lockOnly) st.micro / 24f * r.width() * .5f else 0f
         val rr = RectF(r.left + shift, r.top, r.right + shift, r.bottom)
         c.drawRoundRect(rr, u, u, s.fill); s.fill.alpha = 255
+        if (lockOnly && inLen) { s.stroke.strokeWidth = .35f * u; s.stroke.color = col; c.drawRoundRect(RectF(rr.left + .3f * u, rr.top + .3f * u, rr.right - .3f * u, rr.bottom - .3f * u), u, u, s.stroke) }
         if (i == cur) { s.stroke.strokeWidth = .45f * u; s.stroke.color = Color.WHITE; c.drawRoundRect(r, u, u, s.stroke) }
         if (i == s.editStep) { s.stroke.strokeWidth = .6f * u; s.stroke.color = Theme.lock; c.drawRoundRect(r, u, u, s.stroke) }
         if (inLen) {
@@ -163,19 +180,32 @@ class SeqModule(s: StudioView) : Module(s) {
         val kind = s.def.kind
         var ly = r.top + 2.6f * u
         val more = if (st.noteCount() > 1) " +${st.noteCount() - 1}" else ""
-        fun line(txt: String) { s.label(c, txt, rr.centerX(), ly, 1.8f, Color.BLACK); ly += 2.2f * u }
+        fun line(txt: String, colr: Int = Color.BLACK) { s.label(c, s.fitText(txt, rr.width() - .6f * u, 1.8f), rr.centerX(), ly, 1.8f, colr); ly += 2.2f * u }
+        if (lockOnly) {
+            line("LOCK", col)
+            if (st.lprob < 100) line("${st.lprob}%", Theme.orange)
+            if (st.lcond > 0) line(Defs.conditions[st.lcond], Theme.orange)
+            if (st.hasLocks()) { s.fill.color = Theme.lock; c.drawCircle(rr.right - 1.3f * u, r.top + 1.3f * u, .7f * u, s.fill) }
+            return
+        }
         if (kind == Kind.SYNTH || kind == Kind.GRAIN) line(Defs.noteName(st.note) + more + if (st.chord > 0) " " + Defs.chords[st.chord] else "")
         if (kind == Kind.SLICER) line("S${st.note % 64 + 1}$more")
         if (st.prob < 100) line("${st.prob}%")
         if (st.cond > 0) line(Defs.conditions[st.cond])
         if (st.ratchet > 1) { s.fill.color = Color.BLACK; for (k in 0 until st.ratchet) c.drawCircle(rr.left + 1.4f * u + k * 1.3f * u, r.bottom - 1.3f * u, .45f * u, s.fill) }
-        if (st.hasLocks()) { s.fill.color = Theme.lock; c.drawCircle(rr.right - 1.3f * u, r.top + 1.3f * u, .7f * u, s.fill) }
+        if (st.hasLocks()) {
+            // lock dot: hollow ring when the locks only sometimes apply
+            val chancey = st.lprob < 100 || st.lcond > 0
+            s.fill.color = Theme.lock; c.drawCircle(rr.right - 1.3f * u, r.top + 1.3f * u, .7f * u, s.fill)
+            if (chancey) { s.fill.color = Theme.orange; c.drawCircle(rr.right - 1.3f * u, r.top + 1.3f * u, .35f * u, s.fill) }
+        }
     }
 
     private fun tapStep(i: Int) {
         if (s.editStep >= 0) { s.editStep = i; return }
         val st = s.pat.steps[s.selTrack][i]
         st.on = !st.on
+        if (!st.on) st.lockOnly = false
         if (st.on) {
             when (s.def.kind) {
                 Kind.SLICER -> st.note = i % max(1, s.tr.slices.size)

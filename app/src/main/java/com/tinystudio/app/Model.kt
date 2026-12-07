@@ -504,12 +504,17 @@ class StepData {
     var note = 60; var micro = 0; var len = 1f
     val extra = IntArray(3) { -1 }   // extra chord notes
     val lock = FloatArray(TRACK_PARAMS) { -1f }
+    /** the p-locks' own chance and condition, whether each lock rolls separately, and lock-only (no note) */
+    var lprob = 100; var lcond = 0; var lsep = false; var lockOnly = false
+    val lflags get() = (if (lsep) 1 else 0) or (if (lockOnly) 2 else 0)
     fun copyFrom(o: StepData) {
         on = o.on; vel = o.vel; prob = o.prob; cond = o.cond; ratchet = o.ratchet; chord = o.chord
         note = o.note; micro = o.micro; len = o.len; o.lock.copyInto(lock); o.extra.copyInto(extra)
+        lprob = o.lprob; lcond = o.lcond; lsep = o.lsep; lockOnly = o.lockOnly
     }
     fun isDefault() = !on && vel == 100 && prob == 100 && cond == 0 && ratchet == 1 && chord == 0 &&
-        note == 60 && micro == 0 && len == 1f && lock.all { it < 0f } && extra.all { it < 0 }
+        note == 60 && micro == 0 && len == 1f && lock.all { it < 0f } && extra.all { it < 0 } &&
+        lprob == 100 && lcond == 0 && !lsep && !lockOnly
     fun clearExtra() { extra.fill(-1) }
     fun addNote(n: Int): Boolean {
         if (n == note || extra.contains(n)) return true
@@ -654,6 +659,7 @@ class Project {
         val s = patterns[p].steps[t][i]
         Native.setStep(p, t, i, if (s.on) 1 else 0, s.vel, s.prob, s.cond, s.ratchet, s.chord, s.note, s.micro, s.len,
             s.extra[0], s.extra[1], s.extra[2])
+        Native.setStepLockRules(p, t, i, s.lprob, s.lcond, s.lflags)
     }
     fun pushSong(startRow: Int = 0) {
         Native.setSong(songPat.toIntArray(), songRep.toIntArray())
@@ -731,6 +737,9 @@ class Project {
                 sj.put("t", t); sj.put("i", i); sj.put("on", s.on); sj.put("vel", s.vel); sj.put("prob", s.prob)
                 sj.put("cond", s.cond); sj.put("rat", s.ratchet); sj.put("chord", s.chord); sj.put("note", s.note)
                 sj.put("micro", s.micro); sj.put("len", s.len.toDouble())
+                if (s.lprob != 100) sj.put("lprob", s.lprob)
+                if (s.lcond != 0) sj.put("lcond", s.lcond)
+                if (s.lflags != 0) sj.put("lflags", s.lflags)
                 if (s.extra.any { it >= 0 }) sj.put("ex", JSONArray(s.extra.toList()))
                 if (s.hasLocks()) {
                     val la = JSONArray()
@@ -810,6 +819,8 @@ class Project {
                             s.on = sj.optBoolean("on"); s.vel = sj.optInt("vel", 100); s.prob = sj.optInt("prob", 100)
                             s.cond = sj.optInt("cond", 0); s.ratchet = sj.optInt("rat", 1); s.chord = sj.optInt("chord", 0)
                             s.note = sj.optInt("note", 60); s.micro = sj.optInt("micro", 0); s.len = sj.optDouble("len", 1.0).toFloat()
+                            s.lprob = sj.optInt("lprob", 100); s.lcond = sj.optInt("lcond", 0)
+                            sj.optInt("lflags", 0).let { f -> s.lsep = f and 1 != 0; s.lockOnly = f and 2 != 0 }
                             sj.optJSONArray("ex")?.let { ea -> for (q in 0 until minOf(3, ea.length())) s.extra[q] = ea.getInt(q) }
                             sj.optJSONArray("locks")?.let { la ->
                                 for (q in 0 until la.length()) {

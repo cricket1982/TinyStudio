@@ -64,3 +64,11 @@ TinyStudio is free software under the **GNU GPL v3** (see `LICENSE`), because it
 Surge XT is © the Surge Synth Team and contributors (https://surge-synthesizer.github.io), GPL-3. The factory patches and wavetables are by their respective authors and are distributed with Surge XT.
 
 The app id is `com.tinystudio.app`, so it installs next to TinyBox. It doesn't replace it.
+
+## Lock chance & conditions (v0.6)
+Each step's p-locks can have their own chance and condition, separate from the note's.
+- **LOCK %** (orange knob in the step editor): how often the step's locks apply. At 0% the step always plays the track's base sound; at 50% it's locked half the time.
+- **LOCK COND**: the same conditions as notes (FILL, PRE, NEI, 1ST, A:B …), applied to the locks only.
+- **EACH LOCK ROLLS**: off means all locks on the step apply together or not at all; on means every locked parameter rolls its own chance.
+- **LOCK ONLY**: the step applies its locks without triggering a note. The change holds until the next normal step. Shown as an outlined "LOCK" cell.
+- When a roll fails, the step uses the track's base values. Steps with chance-based locks show an orange centre in the lock dot.

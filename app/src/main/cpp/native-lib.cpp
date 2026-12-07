@@ -154,6 +154,11 @@ JFN(void, setStep)(JNIEnv *, jclass, jint p, jint t, jint i, jint on, jint vel, 
     s.extra[0] = (int8_t)std::clamp(n2, -1, 127); s.extra[1] = (int8_t)std::clamp(n3, -1, 127); s.extra[2] = (int8_t)std::clamp(n4, -1, 127);
     s.on = on ? 1 : 0;
 }
+JFN(void, setStepLockRules)(JNIEnv *, jclass, jint p, jint t, jint i, jint lprob, jint lcond, jint lflags) {
+    if (!gEngine || p < 0 || p >= kPatterns || t < 0 || t >= kTracks || i < 0 || i >= kMaxSteps) return;
+    Step &s = gEngine->patterns[p].steps[t][i];
+    s.lprob = (uint8_t)std::clamp(lprob, 0, 100); s.lcond = (uint8_t)std::clamp(lcond, 0, kCondCount - 1); s.lflags = (uint8_t)(lflags & 3);
+}
 JFN(void, setLock)(JNIEnv *, jclass, jint p, jint t, jint i, jint param, jfloat v) {
     if (!gEngine || p < 0 || p >= kPatterns || t < 0 || t >= kTracks || i < 0 || i >= kMaxSteps || param < 0 || param >= kTrackParams) return;
     gEngine->patterns[p].steps[t][i].lock[param] = v;

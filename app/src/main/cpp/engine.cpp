@@ -130,24 +130,29 @@ void Engine::stopNow() {
     for (auto &tr : tracks) { tr.ratchLeft = 0; tr.curStep.store(-1); if (tr.mach) tr.mach->allOff(); }
 }
 
-void Engine::emit(int t, const TrigParams &tp, int offset) {
+void Engine::emit(int t, const TrigParams &tp, int offset, int kind) {
     if (nev >= kMaxEv) return;
-    Ev &e = evs[nev++]; e.track = t; e.offset = offset; e.tp = tp;
+    Ev &e = evs[nev++]; e.track = t; e.offset = offset; e.tp = tp; e.kind = kind;
 }
 
 bool Engine::evalCond(Track &tr, const Step &s, int loop) {
-    bool probOk = s.prob >= 100 || rng.uni() * 100.f < (float)s.prob;
+    const int t = (int)(&tr - tracks);
+    return condPasses(t, s.prob, s.cond, loop, tr.pre, t > 0 ? tracks[t - 1].pre : tr.pre);
+}
+
+/** chance + trig condition; pre is the PRE flag this kind of roll reads and updates */
+bool Engine::condPasses(int t, int prob, int c, int loop, bool &pre, bool neighbourPre) {
+    (void)t;
+    bool probOk = prob >= 100 || rng.uni() * 100.f < (float)prob;
     bool condOk = true, updatesPre = true;
-    int c = s.cond;
-    int t = (int)(&tr - tracks);
     switch (c) {
-        case 0: updatesPre = s.prob < 100; break;
+        case 0: updatesPre = prob < 100; break;
         case 1: condOk = fill.load(); break;
         case 2: condOk = !fill.load(); break;
-        case 3: condOk = tr.pre; updatesPre = false; break;
-        case 4: condOk = !tr.pre; updatesPre = false; break;
-        case 5: condOk = t > 0 ? tracks[t - 1].pre : tr.pre; updatesPre = false; break;
-        case 6: condOk = !(t > 0 ? tracks[t - 1].pre : tr.pre); updatesPre = false; break;
+        case 3: condOk = pre; updatesPre = false; break;
+        case 4: condOk = !pre; updatesPre = false; break;
+        case 5: condOk = neighbourPre; updatesPre = false; break;
+        case 6: condOk = !neighbourPre; updatesPre = false; break;
         case 7: condOk = loop == 0; break;
         case 8: condOk = loop != 0; break;
         default: {
@@ -158,7 +163,7 @@ bool Engine::evalCond(Track &tr, const Step &s, int loop) {
         }
     }
     bool res = probOk && condOk;
-    if (updatesPre) tr.pre = res;
+    if (updatesPre) pre = res;
     return res;
 }
 
@@ -173,11 +178,23 @@ void Engine::fireStep(int t, long long k, int offset, int mult) {
     const Step &s = P.steps[t][idx];
     if (!s.on) return;
     if (tr.skipK.load(std::memory_order_relaxed) == k) { tr.skipK.store(-1, std::memory_order_relaxed); return; }
-    if (!evalCond(tr, s, loop)) return;
-    if (tr.mute.load(std::memory_order_relaxed)) return;
+    const bool lockOnly = (s.lflags & 2) != 0;
+    if (!lockOnly && !evalCond(tr, s, loop)) return;
+    if (tr.mute.load(std::memory_order_relaxed) && !lockOnly) return;
     const float sps = sr * 60.f / (bpm.load() * 4.f) / mult;   // samples per step of this track
     TrigParams tp;
-    for (int i = 0; i < kTrackParams; ++i) tp.p[i] = s.lock[i] >= 0.f ? s.lock[i] : tr.base[i];
+    // the step's locks have their own chance + condition: if they fail, the step plays with the track's normal sound
+    const bool separate = (s.lflags & 1) != 0;
+    const bool lockCond = condPasses(t, separate ? 100 : s.lprob, s.lcond, loop, tr.lpre, t > 0 ? tracks[t - 1].lpre : tr.lpre);
+    for (int i = 0; i < kTrackParams; ++i) {
+        const bool use = s.lock[i] >= 0.f && lockCond && (!separate || s.lprob >= 100 || rng.uni() * 100.f < (float)s.lprob);
+        tp.p[i] = use ? s.lock[i] : tr.base[i];
+    }
+    if (lockOnly) {   // just move the sound; the next normal step resets it
+        tp.vel = 0.f; tp.note = s.note; tp.nnotes = 0;
+        emit(t, tp, offset, 1);
+        return;
+    }
     tp.vel = s.vel / 127.f; tp.note = s.note; tp.chord = s.chord;
     tp.notes[0] = s.note; tp.nnotes = 1;
     for (int k = 0; k < 3; ++k) if (s.extra[k] >= 0) tp.notes[tp.nnotes++] = s.extra[k];
@@ -396,6 +413,11 @@ void Engine::process(float *out, int frames) {
                 if (off > pos) { m->render(tbufL + pos, tbufR + pos, off - pos, tr.eff); pos = off; }
                 if (evs[e].tp.vel < 0.f) { m->noteOff(evs[e].tp.note); continue; }
                 std::memcpy(tr.active, evs[e].tp.p, sizeof(tr.active));
+                if (evs[e].kind == 1) {   // lock-only step: new sound settings, no new note
+                    computeMatrix(t);
+                    for (int i = 0; i < kTrackParams; ++i) tr.eff[i] = clampf(tr.active[i] + trackMod[t][i] + tr.matMod[i], 0.f, 1.f);
+                    continue;
+                }
                 // per-trigger mod sources: velocity, note, random, envelope restart
                 tr.lastVel = evs[e].tp.vel;
                 tr.lastNote = clampf((evs[e].tp.note - 60) / 24.f, -1.f, 1.f);
