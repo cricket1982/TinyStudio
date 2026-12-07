@@ -14,6 +14,7 @@ const val SERGE = 25
 const val SURGEXT = 26
 const val COMPLEX = 27
 const val SLOPES = 28
+const val PLAITS = 29
 const val SURGE_SLOTS = 13
 fun surgeSlotParam(k: Int) = if (k < 9) 31 + k else 60 + (k - 9)
 fun surgeSlotOf(i: Int) = when (i) { in 31..39 -> i - 31; in 60..63 -> 9 + (i - 60); else -> -1 }
@@ -134,12 +135,17 @@ object Defs {
             listOf("B Skew", "B Curve", "Comb", "Tone", "C Rise", "C Fall", "C Curve", "C Mode",
                    "C>Shape", "C>B", "C>Tone", "Glide", "Noise", "Sub", "Spread", "VelSens"),
             List(16) { .5f }),
+        MachineDef("Plaits", "PLT", Kind.SYNTH,
+            listOf("Model", "Tune", "Fine", "Harmonics", "Timbre", "Morph", "Decay", "Colour", "Env>Timb", "Env>Morph", "Env>FM", "Aux Mix"),
+            listOf(8.5f / 24f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, 0f),
+            listOf("Mode", "Glide", "Width", "Vel>Timb", "Vel>Lvl", "Voices", "Spread", "Level"),
+            listOf(0f, 0f, .3f, .5f, .5f, 1f, .5f, .5f)),
     )
     /** order + group names for the machine picker */
-    val pickerOrder = listOf(26, 25, 27, 28, 0, 1, 2, 3, 4, 5, 14, 15, 16, 20, 6, 7, 8, 13, 21, 9, 11, 10, 23, 24, 12, 22, 17, 18, 19)
+    val pickerOrder = listOf(26, 29, 25, 27, 28, 0, 1, 2, 3, 4, 5, 14, 15, 16, 20, 6, 7, 8, 13, 21, 9, 11, 10, 23, 24, 12, 22, 17, 18, 19)
     fun group(m: Int) = when (m) {
         in 0..5 -> "Classic drum"; 14, 15, 16 -> "Unusual drum"; 6, 7, 8, 13, 21 -> "Physical model"
-        9, 11, 20 -> "Sample"; SERGE -> "Serge modular"; SURGEXT -> "Surge XT (GPL-3)"; COMPLEX -> "West Coast complex osc"; SLOPES -> "Serge slopes"; else -> "Synth"
+        9, 11, 20 -> "Sample"; SERGE -> "Serge modular"; SURGEXT -> "Surge XT (GPL-3)"; COMPLEX -> "West Coast complex osc"; SLOPES -> "Serge slopes"; PLAITS -> "Mutable Plaits (MIT)"; else -> "Synth"
     }
     val trackParams = listOf("Level", "Pan", "Delay", "Reverb")
     class InsertDef(val name: String, val params: List<String>, val defaults: List<Float>)
@@ -272,6 +278,7 @@ object Defs {
             machine == SERGE -> formatSerge(i, v)
             machine == COMPLEX -> formatComplex(i, v)
             machine == SLOPES -> formatSlopes(i, v)
+            machine == PLAITS -> formatPlaits(i, v)
             machine == SURGEXT && (i < 12 || i in 24..30) -> { val p = ((v - .5f) * 200).roundToInt(); if (p == 0) "patch" else if (p > 0) "+$p" else "$p" }
             i == 13 -> { val p = ((v - .5f) * 200).roundToInt(); if (p == 0) "C" else if (p < 0) "L${-p}" else "R$p" }
             (machine == 9 || machine == 20) && i == 0 -> { val s = ((v - .5f) * 48).roundToInt(); if (s > 0) "+$s" else "$s" }
@@ -431,6 +438,49 @@ object Defs {
         sl(.2f, .6f, .35f, .3f, 1, .35f, .5f, .1f, .4f, 1, .55f, floatArrayOf(.01f, .4f, .5f, .5f), floatArrayOf(.65f, .5f, .65f), sub = .6f),
     )
 
+    // ---------------------------------------------------------------- Plaits (Mutable Instruments)
+    /** name, then what HARMONICS / TIMBRE / MORPH do on that model (from the Plaits manual) */
+    val plaitsModels: List<List<String>> = listOf(
+        listOf("VA + Filter", "Filter char", "Cutoff", "Wave · sub"),
+        listOf("Phase Dist", "Dist freq", "Dist amt", "Asymmetry"),
+        listOf("6-Op FM I", "Preset", "Mod level", "Env stretch"),
+        listOf("6-Op FM II", "Preset", "Mod level", "Env stretch"),
+        listOf("6-Op FM III", "Preset", "Mod level", "Env stretch"),
+        listOf("Wave Terrain", "Terrain", "Path size", "Path offset"),
+        listOf("String Mach", "Chord", "Chorus·filt", "Waveform"),
+        listOf("Chiptune", "Chord", "Arpeggio", "PW · sync"),
+        listOf("Virtual Analog", "Detune", "Square·sync", "Saw shape"),
+        listOf("Waveshaper", "Shaper", "Fold", "Asymmetry"),
+        listOf("2-Op FM", "Ratio", "FM index", "Feedback"),
+        listOf("Formant", "Formant ratio", "Formant freq", "Width"),
+        listOf("Harmonic", "Bumps", "Main harm", "Bump shape"),
+        listOf("Wavetable", "Bank", "Row", "Column"),
+        listOf("Chords", "Chord", "Inversion", "Waveform"),
+        listOf("Speech", "Synth type", "Species", "Phoneme"),
+        listOf("Swarm", "Pitch rand", "Density", "Grain size"),
+        listOf("Filt Noise", "LP·BP·HP", "Clock", "Reso"),
+        listOf("Particles", "Freq rand", "Density", "Filter"),
+        listOf("String", "Inharmonic", "Brightness", "Decay"),
+        listOf("Modal", "Material", "Brightness", "Decay"),
+        listOf("Bass Drum", "Attack·drive", "Brightness", "Decay"),
+        listOf("Snare", "Tone·noise", "Modes", "Decay"),
+        listOf("Hi-Hat", "Metal·noise", "High-pass", "Decay"),
+    )
+    fun plaitsModel(v: Float) = (v * 23.99f).toInt().coerceIn(0, 23)
+    /** models that make their own envelope (Decay / Colour / Mode do nothing there) */
+    fun plaitsSelfEnveloped(k: Int) = k in 2..4 || k in 19..23 || k == 7
+    private fun formatPlaits(i: Int, v: Float): String = when (i) {
+        0 -> plaitsModels[plaitsModel(v)][0]
+        1 -> { val st = ((v - .5f) * 48).roundToInt(); if (st > 0) "+$st" else "$st" }
+        2 -> { val c = ((v - .5f) * 200).roundToInt(); if (c > 0) "+${c}c" else "${c}c" }
+        8, 9, 10, 27 -> bip(v)
+        11 -> when { v < .02f -> "OUT"; v > .98f -> "AUX"; else -> "${(v * 100).roundToInt()}%" }
+        24 -> if (v < .5f) "Ping" else "Gate"
+        25 -> if (v < .01f) "Off" else (v * 100).roundToInt().toString()
+        29 -> "${1 + (v * 3.99f).toInt().coerceIn(0, 3)}"
+        else -> (v * 100).roundToInt().toString()
+    }
+
     /** knob sections for the SOUND page: (title, param indices). Serge has its own layout; other engines are grouped by name. */
     fun sections(machine: Int): List<Pair<String, List<Int>>> {
         if (machine == SURGEXT) return listOf(
@@ -455,6 +505,12 @@ object Defs {
             "Slope C · VCA" to listOf(28, 29, 30, 31),
             "C routes" to listOf(32, 33, 34),
             "Voice" to listOf(35, 36, 37, 38, 39))
+        if (machine == PLAITS) return listOf(
+            "Macro oscillator" to listOf(1, 2, 3, 4, 5),
+            "Low-pass gate" to listOf(24, 6, 7),
+            "Envelope → (attenuverters)" to listOf(8, 9, 10),
+            "Output" to listOf(11, 26, 31),
+            "Voice" to listOf(25, 27, 28, 29, 30))
         if (machine == SERGE) return listOf(
             "Oscillators" to listOf(1, 2, 3, 9, 10, 37),
             "Wave multiplier" to listOf(4, 5, 33),
@@ -602,6 +658,7 @@ class Project {
     fun paramName(t: Int, i: Int): String {
         if (tracks[t].machine == SURGEXT && i < 8) { val l = SurgeInfo.macroLabel(t, i); if (l != null) return l }
         if (tracks[t].machine == SURGEXT) { val k = surgeSlotOf(i); if (k >= 0) return if (tracks[t].surgeSlots[k] >= 0) tracks[t].surgeSlotNames[k] else "" }
+        if (tracks[t].machine == PLAITS && i in 3..5) return Defs.plaitsModels[Defs.plaitsModel(tracks[t].params[0])][i - 2]
         val sc = Defs.insSlot(i, 2) ?: return Defs.paramName(tracks[t].machine, i)
         val n = Defs.insName(tracks[t].insType[sc.first], sc.second)
         return if (n.isEmpty()) "" else "${if (sc.first == 0) "A" else "B"} $n"

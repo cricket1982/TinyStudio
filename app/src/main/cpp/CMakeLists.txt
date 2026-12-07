@@ -9,6 +9,18 @@ add_library(tinystudio SHARED native-lib.cpp engine.cpp)
 target_compile_options(tinystudio PRIVATE -O3 -ffast-math -Wall -frtti -fexceptions)
 target_link_libraries(tinystudio aaudio log)
 
+# ------------------------------------------------------------------ Plaits (Mutable Instruments, MIT)
+# Vendored in mi/ (plaits/dsp + the bits of stmlib it needs). Only plaitsx.cpp sees these headers.
+file(GLOB_RECURSE PLAITS_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mi/*.cc)
+add_library(plaits STATIC ${PLAITS_SRC})
+target_include_directories(plaits PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/mi)
+target_compile_options(plaits PRIVATE -O3 -ffast-math -w)
+# TEST = stmlib's portable code paths (the default ones are 32-bit ARM Cortex-M assembly)
+target_compile_definitions(plaits PRIVATE TEST)
+target_sources(tinystudio PRIVATE plaitsx.cpp)
+set_source_files_properties(plaitsx.cpp PROPERTIES COMPILE_DEFINITIONS TEST COMPILE_OPTIONS "-w")
+target_link_libraries(tinystudio plaits)
+
 # ------------------------------------------------------------------ Surge XT (optional)
 # scripts/fetch-surge.sh puts the Surge XT source in <repo>/surge. Without it the app still
 # builds, just without the Surge XT engine.

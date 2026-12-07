@@ -1582,6 +1582,7 @@ public:
 #include "surgext.h"
 #include "complexosc.h"
 #include "slopes.h"
+#include "plaitsx.h"
 
 inline Machine *makeMachine(int id, float sr, SampleSlot *slot) {
     Machine *m = nullptr;
@@ -1613,6 +1614,7 @@ inline Machine *makeMachine(int id, float sr, SampleSlot *slot) {
         case M_SERGE: m = new Serge(); break;
         case M_COMPLEX: m = new ComplexOsc(); break;
         case M_SLOPES: m = new Slopes(); break;
+        case M_PLAITS: m = makePlaits(); break;
 #ifdef TS_WITH_SURGE
         case M_SURGEXT:
             m = makeSurgeXT(sr);

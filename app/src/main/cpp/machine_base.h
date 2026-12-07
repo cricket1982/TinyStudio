@@ -20,6 +20,7 @@ enum MachineId {
     M_SERGE,
     M_SURGEXT,
     M_COMPLEX, M_SLOPES,
+    M_PLAITS,
     M_COUNT
 };
 

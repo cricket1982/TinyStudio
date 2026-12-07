@@ -27,6 +27,19 @@ class SoundModule(s: StudioView) : Module(s) {
         if (tr.machine == SURGEXT) {
             surgeHeader(c, RectF(x, y, a.right, hb), t)
             if (deep && SurgeInfo.ready && SurgeInfo.current(t) != null) { drawDeep(c, RectF(a.left, hb + u, a.right, a.bottom), t); return }
+        } else if (tr.machine == PLAITS) {
+            val cur = Defs.plaitsModel(s.paramValue(t, 0))
+            val locked = s.lockedHere(t, 0)
+            s.label(c, "MODEL", x, y + 3.2f * u, 1.7f, Theme.sub, Paint.Align.LEFT); x += 7f * u
+            s.btn(c, RectF(x, y, x + 5f * u, hb), "◀", ts = 2.2f, id = "PLPREV") { setModel(t, (cur + 23) % 24) }; x += 5.5f * u
+            s.btn(c, RectF(x, y, x + 24f * u, hb), "${cur + 1}  ${Defs.plaitsModels[cur][0]}  ▾", locked, onCol = Theme.lock, ts = 2f, id = "PLMODEL") {
+                app.pickFromList("Plaits model", Defs.plaitsModels.mapIndexed { k, m -> "${k + 1}  ${m[0]}   ·   ${m[1]} / ${m[2]} / ${m[3]}" }) { k -> setModel(t, k) }
+            }; x += 24.5f * u
+            s.btn(c, RectF(x, y, x + 5f * u, hb), "▶", ts = 2.2f, id = "PLNEXT") { setModel(t, (cur + 1) % 24) }; x += 6.5f * u
+            val note = if (Defs.plaitsSelfEnveloped(cur)) "makes its own envelope: Decay / Colour / Mode have no effect"
+                else "Mode Ping = plucked LPG, Gate = held while the note is"
+            s.label(c, s.fitText("${if (cur < 8) "Bank 1 (Plaits 1.2)" else "Bank 2 (classic)"} · $note · hold a step to p-lock the model", a.right - x, 1.6f),
+                x, y + 3.2f * u, 1.6f, Theme.sub, Paint.Align.LEFT)
         } else if (Defs.isPatchEngine(tr.machine)) {
             s.label(c, "PATCH", x, y + 3.2f * u, 1.7f, Theme.sub, Paint.Align.LEFT); x += 7f * u
             val cur = Defs.sergePatch(s.paramValue(t, 0))
@@ -349,6 +362,9 @@ class SoundModule(s: StudioView) : Module(s) {
         if (cur.isNotEmpty()) rows.add(cur)
         return rows
     }
+
+    /** Plaits model: p-locks it while a step is being edited, otherwise sets the track's model */
+    private fun setModel(t: Int, k: Int) = s.setParam(t, 0, (k + .5f) / 24f)
 
     private fun choosePatch(k: Int) {
         val t = s.selTrack

@@ -198,7 +198,8 @@ class StudioView(val app: MainActivity) : View(app) {
     fun isBipolar(t: Int, i: Int): Boolean {
         val m = proj.tracks[t].machine
         return i == 13 || i in 52..59 || (m == SERGE && i in listOf(5, 32, 33, 34)) || (m == SURGEXT && (i < 12 || i in 24..30)) ||
-            (m == COMPLEX && i in listOf(5, 29, 30, 31, 35, 36)) || (m == SLOPES && i in listOf(9, 32, 33, 34))
+            (m == COMPLEX && i in listOf(5, 29, 30, 31, 35, 36)) || (m == SLOPES && i in listOf(9, 32, 33, 34)) ||
+            (m == PLAITS && i in listOf(8, 9, 10, 27))
     }
 
     /** a knob bound to a track parameter: writes a p-lock while a step is being edited */
@@ -422,6 +423,7 @@ class StudioView(val app: MainActivity) : View(app) {
         val extra = when (td.machine) {
             SERGE, COMPLEX, SLOPES -> Defs.patchNames(td.machine)[Defs.sergePatch(td.params[0])]
             SURGEXT -> SurgeInfo.current(t)?.name ?: m.name
+            PLAITS -> Defs.plaitsModels[Defs.plaitsModel(td.params[0])][0]
             else -> m.name
         }
         label(c, extra.take(12), r.left + 1.6f * u, r.top + r.height() * .85f, 1.4f, Theme.sub, Paint.Align.LEFT)

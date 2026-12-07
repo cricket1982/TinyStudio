@@ -72,3 +72,12 @@ Each step's p-locks can have their own chance and condition, separate from the n
 - **EACH LOCK ROLLS**: off means all locks on the step apply together or not at all; on means every locked parameter rolls its own chance.
 - **LOCK ONLY**: the step applies its locks without triggering a note. The change holds until the next normal step. Shown as an outlined "LOCK" cell.
 - When a roll fails, the step uses the track's base values. Steps with chance-based locks show an orange centre in the lock dot.
+
+## Plaits (v0.7)
+Mutable Instruments' Plaits macro-oscillator (MIT licence, vendored in `app/src/main/cpp/mi`), as a 4-voice engine with all 24 models.
+- Pick the model at the top of the SOUND page (◀ ▶ or the list). The model can be p-locked per step.
+- **Harmonics / Timbre / Morph** rename themselves to what they do on the current model.
+- **Low-pass gate**: Mode *Ping* is the classic plucked LPG; *Gate* holds the sound while the note is held. Decay and Colour shape it. Drum, string, modal and 6-op FM models make their own envelopes.
+- **Envelope →** knobs are Plaits' attenuverters: how much the internal decay envelope moves Timbre, Morph and pitch.
+- **Output**: Aux Mix fades from OUT to the model's AUX output; Width puts OUT left and AUX right.
+- **Voice**: glide, velocity to timbre and level, 1-4 voices, stereo spread, level.
