@@ -98,7 +98,7 @@ The plugin ends up in `build/TinyStudio_artefacts/Release/VST3/TinyStudio.vst3`.
 **On Linux, for Windows** (what the release build uses):
 
 ```
-sudo apt install mingw-w64 ninja-build
+sudo apt install mingw-w64 ninja-build libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libasound2-dev
 cmake -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-toolchain.cmake -DCMAKE_BUILD_TYPE=Release
 cmake --build build-win --target TinyStudio_VST3
 ```
