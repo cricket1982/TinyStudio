@@ -201,17 +201,27 @@ class MainActivity : Activity() {
             }.setNegativeButton("Cancel", null).show()
     }
 
+    /** grouped effect list; the old versions of filter / drive / echo / tape only show while in use */
+    private fun insertChoices(current: Int): List<Pair<Int, String>> {
+        val out = mutableListOf(0 to "Off")
+        for ((g, ids) in Defs.insertGroups) for (id in ids) out.add(id to "$g  ·  ${Defs.inserts[id].name}")
+        if (current in Defs.legacyInserts) out.add(current to "Old  ·  ${Defs.inserts[current].name} (in use)")
+        return out
+    }
+
     fun chooseInsert(t: Int, slot: Int, done: () -> Unit) {
-        val names = Defs.inserts.map { it.name }.toTypedArray()
+        val opts = insertChoices(project.tracks[t].insType[slot])
         AlertDialog.Builder(this).setTitle("Track ${t + 1} insert ${if (slot == 0) "A" else "B"}")
-            .setSingleChoiceItems(names, project.tracks[t].insType[slot]) { d, w -> project.setInsert(t, slot, w); d.dismiss(); done() }
+            .setSingleChoiceItems(opts.map { it.second }.toTypedArray(), opts.indexOfFirst { it.first == project.tracks[t].insType[slot] }) { d, w ->
+                project.setInsert(t, slot, opts[w].first); d.dismiss(); done() }
             .setNegativeButton("Cancel", null).show()
     }
 
     fun chooseMasterFx(slot: Int, done: () -> Unit) {
-        val names = Defs.inserts.map { it.name }.toTypedArray()
+        val opts = insertChoices(project.mfxType[slot])
         AlertDialog.Builder(this).setTitle("Master FX ${slot + 1}")
-            .setSingleChoiceItems(names, project.mfxType[slot]) { d, w -> project.setMasterFx(slot, w); d.dismiss(); done() }
+            .setSingleChoiceItems(opts.map { it.second }.toTypedArray(), opts.indexOfFirst { it.first == project.mfxType[slot] }) { d, w ->
+                project.setMasterFx(slot, opts[w].first); d.dismiss(); done() }
             .setNegativeButton("Cancel", null).show()
     }
 

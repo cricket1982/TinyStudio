@@ -34,21 +34,39 @@ class FxModule(s: StudioView) : Module(s) {
 
     private fun chain(c: Canvas, a: RectF, hdr: RectF) {
         s.label(c, "Sends from MIX feed delay + reverb • the four slots process the whole mix in order", hdr.left, hdr.top + 3.3f * u, 1.8f, Theme.sub, Paint.Align.LEFT)
-        val cw = a.width() / 5f
-        // delay + reverb column
+        // widths: echo 1.6, reverb .75, four slots .9 each
+        val unit = a.width() / 5.95f
+        val slot0 = a.left + 2.35f * unit
         run {
-            val r = RectF(a.left + .4f * u, a.top, a.left + cw - .4f * u, a.bottom)
-            s.panel(c, r, "Delay · Reverb", Theme.blue)
-            val names = listOf("Time", "Feedbk", "Tone", "Level", "Size", "Damp", "Level")
-            val kh = (r.height() - 4f * u) / 4f
-            for (k in 0 until 7) {
-                val i = if (k < 4) k else k
-                val kr = RectF(r.left + (k % 2) * r.width() / 2, r.top + 3.5f * u + (k / 2) * kh, r.left + (k % 2 + 1) * r.width() / 2, r.top + 3.5f * u + (k / 2 + 1) * kh)
-                mKnob(c, kr, i, if (k < 4) Theme.blue else Theme.teal, (if (k < 4) "Dly " else "Rev ") + names[k])
+            val r = RectF(a.left + .4f * u, a.top, a.left + 1.6f * unit - .4f * u, a.bottom)
+            s.panel(c, r, "Send echo", Theme.blue)
+            val model = Defs.echoModels[(proj.master[13] * (Defs.echoModels.size - .01f)).toInt().coerceIn(0, Defs.echoModels.size - 1)]
+            val half = r.width() / 2f
+            s.btn(c, RectF(r.left + .6f * u, r.top + 4f * u, r.left + half - .3f * u, r.top + 10f * u), "$model ▾", true, onCol = Theme.blue, ts = 2f, id = "ECHOM") {
+                app.pickFromList("Echo model", Defs.echoModels) { k -> proj.master[13] = (k + .5f) / Defs.echoModels.size; Native.setMaster(13, proj.master[13]); s.invalidate() }
             }
+            val dub = fxState[8]
+            s.btn(c, RectF(r.left + half + .3f * u, r.top + 4f * u, r.right - .6f * u, r.top + 10f * u), "DUB THROW", dub, onCol = Theme.lock, ts = 1.9f, id = "ECHOT") {
+                setOn(8, !dub) }
+            val ks = listOf(0 to "Time", 1 to "Feedbk", 2 to "Tone", 3 to "Level", 14 to "Wow", 15 to "Age", 32 to "Spread", 33 to "Drive")
+            val kh = (r.bottom - r.top - 11f * u) / 3f
+            val kw = r.width() / 3f
+            for ((n, k) in ks.withIndex()) {
+                val kr = RectF(r.left + (n % 3) * kw, r.top + 11f * u + (n / 3) * kh, r.left + (n % 3 + 1) * kw, r.top + 11f * u + (n / 3 + 1) * kh)
+                mKnob(c, kr, k.first, Theme.blue, k.second)
+            }
+            s.label(c, s.fitText("Tape bends pitch when Time moves · Feedbk past 90% runs away", kw * 1.05f, 1.45f),
+                r.left + 2f * kw + kw / 2, r.top + 11f * u + 2.55f * kh, 1.45f, Theme.sub)
+        }
+        run {
+            val r = RectF(a.left + 1.6f * unit + .4f * u, a.top, slot0 - .4f * u, a.bottom)
+            s.panel(c, r, "Reverb", Theme.teal)
+            val kh = (r.height() - 4f * u) / 3f
+            for ((n, k) in listOf(4 to "Size", 5 to "Damp", 6 to "Level").withIndex())
+                mKnob(c, RectF(r.left, r.top + 3.5f * u + n * kh, r.right, r.top + 3.5f * u + (n + 1) * kh), k.first, Theme.teal, k.second)
         }
         for (k in 0 until 4) {
-            val r = RectF(a.left + (k + 1) * cw + .4f * u, a.top, a.left + (k + 2) * cw - .4f * u, a.bottom)
+            val r = RectF(slot0 + k * .9f * unit + .4f * u, a.top, slot0 + (k + 1) * .9f * unit - .4f * u, a.bottom)
             s.panel(c, r, "Slot ${k + 1}", Theme.teal)
             val ty = proj.mfxType[k]
             s.btn(c, RectF(r.left + .6f * u, r.top + 4f * u, r.right - .6f * u, r.top + 10f * u), Defs.inserts[ty].name, ty > 0, onCol = Theme.teal, ts = 2.1f, id = "MFX$k") {

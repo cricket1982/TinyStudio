@@ -1,6 +1,7 @@
 // TinyStudio - engine: sequencer hub, tracks, mod matrix, mixer, master FX
 #pragma once
 #include "arp.h"
+#include "fxdsp.h"
 #include "machines.h"
 #include "inserts.h"
 #include <atomic>
@@ -18,7 +19,8 @@ constexpr int kModDestMax = 48;   // the matrix can reach params 0..47 (sound, m
 // mod sources: 0 none 1 mod env 2 track LFO 3 velocity 4 note 5 random (per trig) 6..9 global LFO 1..4
 enum { MS_NONE = 0, MS_ENV, MS_LFO, MS_VEL, MS_NOTE, MS_RAND, MS_GLFO1, MS_COUNT = MS_GLFO1 + 4 };
 enum { MP_DTIME = 0, MP_DFB, MP_DTONE, MP_DLEVEL, MP_RSIZE, MP_RDAMP, MP_RLEVEL, MP_DRIVE, MP_VOLUME,
-       MP_CAMT, MP_CSPEED, MP_CKEY, MP_CMIX, MP_FX0 = 16 };
+       MP_CAMT, MP_CSPEED, MP_CKEY, MP_CMIX, MP_DMODEL, MP_DWOW, MP_DAGE, MP_FX0 = 16,
+       MP_DSPREAD = 32, MP_DDRIVE = 33 };
 // performance FX ids
 enum { FX_REP4 = 0, FX_REP8, FX_REP16, FX_REP32, FX_REVERSE, FX_TAPESTOP, FX_GATE, FX_CRUSH, FX_DUB, FX_FREEZE, FX_LOFI, FX_FILTER,
        FX_REP8T, FX_REP16T, FX_GLITCH, FX_HALF, FX_PUMP, FX_KILLLOW, FX_KILLMID, FX_KILLHIGH, FX_RING, FX_FLANGE, FX_DIST, FX_MONO, FX_WIDE,
@@ -217,7 +219,7 @@ private:
     Ev evs[kMaxEv]; int nev = 0;
     float tbufL[256], tbufR[256];
     float busL[256], busR[256], dlyL[256], dlyR[256], revL[256], revR[256];
-    Delay delay; Reverb reverb; OnePole dcL, dcR;
+    fx::Echo delay; Reverb reverb; OnePole dcL, dcR;   // send delay = the character echo
     // performance FX state
     std::vector<float> pbL, pbR; int pw = 0;
     int bufMode = -1, genMode = -1; bool prevOn[32] = {false};

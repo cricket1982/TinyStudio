@@ -92,3 +92,12 @@ Every track has its own arp, on the ARP page (quick ARP / HOLD buttons on the PL
 - Each arp note restarts the track's mod envelope and updates the Velocity / Note / Random mod sources, and uses the step's p-locks.
 
 Insert effects (MIX page) appear as mod-matrix and LFO targets once an effect is loaded in the slot; empty slots are listed with a hint.
+
+## Effects revision (v0.9)
+New deep effects (all six knobs + mix, all p-lockable and mod targets), in a grouped picker:
+- **Distortion**: Type (Soft, Tube, Overdrive, Distortion, Fuzz, Rectify, Fold, Harmonic, Transformer, Destroy), Drive (to +48 dB), Tone, Bias (asymmetry; starves the Fuzz, half/full-wave on Rectify, crush on Destroy), Tight (pre low-cut), Output. 2x oversampled, level-compensated.
+- **Dub Echo**: models Tape, Space 2-head, Space 3-head, BBD, Digital, Cassette. Synced Time (1/32 to 1/1 incl. dotted and triplets; tape models bend pitch when it changes), Feedback past 90% runs away into saturated self-oscillation, Tone sweeps a dub band-pass in the loop, Wear (wow, flutter, hiss, HF loss, dropouts), Spread (mono to ping-pong).
+- **Spring**: dispersive spring tank with Decay, Tone, Drip (chirp), Tension, Low cut, Drive.
+- **Multi Filter**: Ladder 24, LP12, Band, HP12, HP24, Notch, Peak, Comb +/−, Vowel; Cutoff, Reso, Drive, envelope follower amount and speed.
+
+The master **send delay** is now the same character echo: Model, Time, Feedback, Tone, Level, Wow, Age, Spread, Drive, plus a DUB THROW button. The old Filter / Drive / Echo / Tape inserts are hidden from the picker but still load in older projects.

@@ -2,6 +2,7 @@
 // params (all 0..1): p[0..2] = controls 1-3, p[3] = mix, px[0..2] = controls 4-6
 #pragma once
 #include "dsp.h"
+#include "fxdsp.h"
 #include <vector>
 #include <atomic>
 #include <cstring>
@@ -10,6 +11,7 @@ enum InsertType {
     INS_OFF = 0, INS_FILTER, INS_DRIVE, INS_CRUSH, INS_CHORUS, INS_PHASER, INS_COMP, INS_EQ,
     INS_TREM, INS_ECHO, INS_RING, INS_FOLD, INS_TAPE, INS_WIDTH,
     INS_TAPEDECK, INS_REVERB, INS_SYNCDLY, INS_AUTOFILT, INS_TRANSIENT, INS_VINYL, INS_EXCITER, INS_GATE,
+    INS_DIST, INS_DUBECHO, INS_SPRING, INS_MFILTER,
     INS_COUNT
 };
 
@@ -54,6 +56,11 @@ struct Insert {
     float wowPh = 0, flPh = 0, drift = 0, driftT = 0, ageG = 1.f, ageT = 0, envF = 0, envS = 0, gateG = 0, crackle = 0;
     Rng rng{2024};
     MiniVerb verb;
+    fx::Distortion dist; fx::Spring spring; fx::MultiFilter mflt;
+    fx::Echo echo;          // big buffer: allocated on the UI thread the first time it's chosen (ensureFor)
+
+    /** UI thread, before storing a new type: allocate what that effect needs */
+    void ensureFor(int t) { if (t == INS_DUBECHO && !echo.ready()) echo.allocate(sr); }
 
     static constexpr int BUF = 65536; // ~1.36 s at 48 kHz
 
@@ -61,6 +68,8 @@ struct Insert {
         sr = s;
         bl.assign(BUF, 0.f); br.assign(BUF, 0.f);
         verb.prepare(s);
+        dist.prepare(s); spring.prepare(s); mflt.prepare(s);
+        if (echo.ready()) echo.allocate(s);
         reset();
     }
     void reset() {
@@ -73,6 +82,7 @@ struct Insert {
         preL.z = preR.z = deL.z = deR.z = hissF.z = dropF.z = flutN.z = 0.f; bumpL.reset(); bumpR.reset();
         wowPh = flPh = drift = driftT = 0; ageG = 1.f; ageT = 0; envF = envS = 0; gateG = 0; crackle = 0;
         verb.clear();
+        dist.reset(); spring.reset(); mflt.reset(); echo.reset();
     }
     inline float readBuf(const std::vector<float> &b, float d) const {
         float rp = (float)w - d; while (rp < 0) rp += BUF;
@@ -109,10 +119,31 @@ struct Insert {
                 default: break;
             }
         }
+        {   // the deeper effects take all six controls
+            const float c[6] = {p[0], p[1], p[2], px[0], px[1], px[2]};
+            switch (t) {
+                case INS_DIST: dist.set(c); break;
+                case INS_SPRING: spring.set(c); break;
+                case INS_MFILTER: mflt.set(c); break;
+                case INS_DUBECHO: {
+                    if (!echo.ready()) return;
+                    fx::Echo::P ep; ep.time = c[0]; ep.fb = c[1]; ep.tone = c[2];
+                    ep.model = std::clamp((int)(c[3] * ((float)fx::Echo::MODELS - .01f)), 0, fx::Echo::MODELS - 1);
+                    ep.wow = c[4]; ep.age = c[4] * .8f; ep.spread = c[5]; ep.drive = .15f;
+                    echo.set(ep, g_insertSps.load(std::memory_order_relaxed));
+                    break;
+                }
+                default: break;
+            }
+        }
         for (int i = 0; i < n; ++i) {
             const float dl = L[i], dr = R[i];
             float wl = dl, wr = dr;
             switch (t) {
+                case INS_DIST: dist.tick(wl, wr); break;
+                case INS_MFILTER: mflt.tick(wl, wr); break;
+                case INS_SPRING: { float a, b; spring.tick(dl, dr, a, b); wl = dl + a; wr = dr + b; break; }
+                case INS_DUBECHO: { float a, b; echo.tick(dl, dr, a, b); wl = dl + a; wr = dr + b; break; }
                 case INS_FILTER: {
                     float a, b, c;
                     fl.proc(dl, a, b, c); wl = p[2] < 0.33f ? a : (p[2] < 0.66f ? b * fl.k : c);

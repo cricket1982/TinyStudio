@@ -39,7 +39,7 @@ Engine::~Engine() {
 void Engine::setSampleRate(float s) {
     sr = s;
     for (auto &tr : tracks) if (tr.mach) tr.mach->sr = sr;
-    delay.init(sr); reverb.init(sr);
+    delay.allocate(sr); reverb.init(sr);
     for (auto &tr : tracks) { tr.ins[0].prepare(sr); tr.ins[1].prepare(sr); }
     for (auto &m : mfx) m.prepare(sr);
     dcL.setLP(8.f, sr); dcR.setLP(8.f, sr);
@@ -517,13 +517,17 @@ void Engine::process(float *out, int frames) {
         }
 
         // master FX
-        static const int kDlySteps[8] = {1, 2, 3, 4, 6, 8, 12, 16};
         const float sps = sr * 60.f / (bpm.load() * 4.f);
         const bool dub = fxOn[FX_DUB].load(std::memory_order_relaxed);
         const bool freeze = fxOn[FX_FREEZE].load(std::memory_order_relaxed);
-        delay.target = std::min((float)delay.bl.size() - 4.f, kDlySteps[std::clamp((int)(mEff[MP_DTIME] * 7.99f), 0, 7)] * sps);
-        const float dfb = dub ? std::max(mEff[MP_DFB] * 0.95f, 0.85f) : mEff[MP_DFB] * 0.95f;
-        delay.tl.setLP(expo(mEff[MP_DTONE], 400.f, 16000.f), sr); delay.tr.a = delay.tl.a;
+        {
+            fx::Echo::P ep;
+            ep.model = std::clamp((int)(mEff[MP_DMODEL] * ((float)fx::Echo::MODELS - .01f)), 0, fx::Echo::MODELS - 1);
+            ep.time = mEff[MP_DTIME]; ep.fb = dub ? std::max(mEff[MP_DFB], .8f) : mEff[MP_DFB];
+            ep.tone = mEff[MP_DTONE]; ep.wow = mEff[MP_DWOW]; ep.age = mEff[MP_DAGE];
+            ep.spread = mEff[MP_DSPREAD]; ep.drive = mEff[MP_DDRIVE];
+            delay.set(ep, sps);
+        }
         const float dlev = mEff[MP_DLEVEL] * 1.2f * (dub ? 1.4f : 1.f);
         const float rfb = freeze ? 0.9995f : 0.7f + mEff[MP_RSIZE] * 0.28f;
         const float rdamp = freeze ? 0.f : mEff[MP_RDAMP] * 0.6f;
@@ -572,14 +576,9 @@ void Engine::process(float *out, int frames) {
         if (playing.load(std::memory_order_relaxed)) gatePh = songPos - n * stepsPerSample;
         const float ramp = 1.f / 256.f;
         float pk = peak.load(std::memory_order_relaxed) * 0.9f;
-        const int dsize = (int)delay.bl.size();
         for (int i = 0; i < n; ++i) {
-            delay.len += (delay.target - delay.len) * 0.0005f;
-            float dl = delay.read(delay.bl, delay.len), dr = delay.read(delay.br, delay.len);
-            float dIn = (dlyL[i] + dlyR[i]) * 0.5f + (dub ? (busL[i] + busR[i]) * 0.35f : 0.f);
-            delay.bl[delay.w] = dIn + delay.tr.lp(dr) * dfb;
-            delay.br[delay.w] = delay.tl.lp(dl) * dfb;
-            if (++delay.w >= dsize) delay.w = 0;
+            float dl, dr;
+            delay.tick(dlyL[i] + (dub ? busL[i] * 0.35f : 0.f), dlyR[i] + (dub ? busR[i] * 0.35f : 0.f), dl, dr);
             float rl, rr;
             reverb.tick(freeze ? 0.f : revL[i], freeze ? 0.f : revR[i], rfb, rdamp, rl, rr);
             float L = busL[i] + dl * dlev + rl * rlev;
