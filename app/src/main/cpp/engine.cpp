@@ -2,7 +2,6 @@
 #include "engine.h"
 #include <cstring>
 
-static float trackGL[kTracks], trackGR[kTracks], trackGD[kTracks], trackGV[kTracks];
 
 Engine::Engine(float sampleRate) : sr(sampleRate) {
     for (int t = 0; t < kTracks; ++t) {
@@ -17,7 +16,9 @@ Engine::Engine(float sampleRate) : sr(sampleRate) {
         std::memset(tr.matMod, 0, sizeof(tr.matMod));
         tr.machineId = t < 6 ? t : M_SYNTH;
         tr.mach = makeMachine(tr.machineId, sr, &tr.slot);
-        trackGL[t] = trackGR[t] = 1.f; trackGD[t] = trackGV[t] = 0.f;
+        gTrkL[t] = gTrkR[t] = 1.f; gTrkD[t] = gTrkV[t] = 0.f;
+        route[t].store(0);
+        trackDensity[t].store(0.5f);
     }
     for (float &m : master) m = 0.5f;
     master[MP_DLEVEL] = 0.6f; master[MP_RLEVEL] = 0.6f; master[MP_DRIVE] = 0.f; master[MP_VOLUME] = 0.8f;
@@ -165,8 +166,7 @@ bool Engine::evalCond(Track &tr, const Step &s, int loop) {
 
 /** chance + trig condition; pre is the PRE flag this kind of roll reads and updates */
 bool Engine::condPasses(int t, int prob, int c, int loop, bool &pre, bool neighbourPre) {
-    (void)t;
-    bool probOk = prob >= 100 || rng.uni() * 100.f < (float)prob;
+    bool probOk = prob >= 100 || seqRng.uni() * 100.f < (float)scaledProb(prob, t);
     bool condOk = true, updatesPre = true;
     switch (c) {
         case 0: updatesPre = prob < 100; break;
@@ -202,6 +202,7 @@ void Engine::fireStep(int t, long long k, int offset, int mult) {
     if (!s.on) return;
     if (tr.skipK.load(std::memory_order_relaxed) == k) { tr.skipK.store(-1, std::memory_order_relaxed); return; }
     const bool lockOnly = (s.lflags & 2) != 0;
+    seedStep(t, k, mult, 0);
     if (!lockOnly && !evalCond(tr, s, loop)) return;
     if (tr.mute.load(std::memory_order_relaxed) && !lockOnly) return;
     const float sps = sr * 60.f / (bpm.load() * 4.f) / mult;   // samples per step of this track
@@ -210,7 +211,7 @@ void Engine::fireStep(int t, long long k, int offset, int mult) {
     const bool separate = (s.lflags & 1) != 0;
     const bool lockCond = condPasses(t, separate ? 100 : s.lprob, s.lcond, loop, tr.lpre, t > 0 ? tracks[t - 1].lpre : tr.lpre);
     for (int i = 0; i < kTrackParams; ++i) {
-        const bool use = s.lock[i] >= 0.f && lockCond && (!separate || s.lprob >= 100 || rng.uni() * 100.f < (float)s.lprob);
+        const bool use = s.lock[i] >= 0.f && lockCond && (!separate || s.lprob >= 100 || seqRng.uni() * 100.f < (float)scaledProb(s.lprob, t));
         tp.p[i] = use ? s.lock[i] : tr.base[i];
     }
     if (lockOnly) {   // just move the sound; the next normal step resets it
@@ -219,8 +220,15 @@ void Engine::fireStep(int t, long long k, int offset, int mult) {
         return;
     }
     tp.vel = s.vel / 127.f; tp.note = s.note; tp.chord = s.chord;
+    tp.rnd = seqRng.next();
+    if (s.vrand) tp.vel = clampf(tp.vel + seqRng.next() * s.vrand / 127.f, 1.f / 127.f, 1.f);
     tp.notes[0] = s.note; tp.nnotes = 1;
     for (int k = 0; k < 3; ++k) if (s.extra[k] >= 0) tp.notes[tp.nnotes++] = s.extra[k];
+    if (s.nrand) {
+        const int d = (int)std::lround(seqRng.next() * s.nrand);
+        for (int k = 0; k < tp.nnotes; ++k) tp.notes[k] = std::clamp(tp.notes[k] + d, 0, 127);
+        tp.note = tp.notes[0];
+    }
     tp.gateSamples = std::max(1.f, s.len * sps);
     if (tr.arpCfg.on.load(std::memory_order_relaxed) && !(tr.arp.live && tr.arp.running)) {
         // the step's notes feed the arp; it runs for the step's length (HOLD: until the next trig)
@@ -443,6 +451,12 @@ void Engine::process(float *out, int frames) {
         while (cmds.pop(c)) handleCmd(c);
         runSequencer(n);
         runArps(n);
+        if (trigHook) {
+            for (int e = 0; e < nev; ++e) {
+                if (evs[e].kind == 1) continue;   // lock-only steps play no note
+                trigHook(trigUser, evs[e].track, done + std::clamp(evs[e].offset, 0, n - 1), evs[e].tp, evs[e].tp.vel < 0.f);
+            }
+        }
         runLfos(n);
         g_insertSps.store(sr * 60.f / (bpm.load() * 4.f), std::memory_order_relaxed);
 #ifdef TS_WITH_SURGE
@@ -479,7 +493,7 @@ void Engine::process(float *out, int frames) {
                 // per-trigger mod sources: velocity, note, random, envelope restart
                 tr.lastVel = evs[e].tp.vel;
                 tr.lastNote = clampf((evs[e].tp.note - 60) / 24.f, -1.f, 1.f);
-                tr.lastRnd = rng.next();
+                tr.lastRnd = evs[e].tp.rnd > -1.5f ? evs[e].tp.rnd : rng.next();
                 tr.modEnvStage = 1;
                 if (tr.active[TP_MENV_A] < 0.02f) { tr.modEnv = 1.f; tr.modEnvStage = 2; }
                 computeMatrix(t);
@@ -499,21 +513,23 @@ void Engine::process(float *out, int frames) {
             float pa = clampf(tr.eff[TP_PAN], 0.f, 1.f) * kPi * 0.5f;
             float tgL = std::cos(pa) * 1.41421f * lv, tgR = std::sin(pa) * 1.41421f * lv;
             float tgD = tr.eff[TP_DLY] * tr.eff[TP_DLY], tgV = tr.eff[TP_REV] * tr.eff[TP_REV];
-            float gL = trackGL[t], gR = trackGR[t], gD = trackGD[t], gV = trackGV[t];
+            float gL = gTrkL[t], gR = gTrkR[t], gD = gTrkD[t], gV = gTrkV[t];
             const float inv = 1.f / n;
             const float dL = (tgL - gL) * inv, dR = (tgR - gR) * inv, dD = (tgD - gD) * inv, dV = (tgV - gV) * inv;
             float tpk = tr.peak.load(std::memory_order_relaxed) * 0.9f;
+            float *ownL = nullptr, *ownR = nullptr;
+            if (route[t].load(std::memory_order_relaxed) == 1 && trackOutL[t] && trackOutR[t]) { ownL = trackOutL[t] + done; ownR = trackOutR[t] + done; }
             for (int i = 0; i < n; ++i) {
                 gL += dL; gR += dR; gD += dD; gV += dV;
                 float l = tbufL[i] * gL, r = tbufR[i] * gR;
                 float a = std::max(std::fabs(l), std::fabs(r)); if (a > tpk) tpk = a;
                 if (t == keyTrack) keyBuf[i] = std::max(std::fabs(tbufL[i]), std::fabs(tbufR[i])) * lv;
-                busL[i] += l; busR[i] += r;
+                if (ownL) { ownL[i] += l; ownR[i] += r; } else { busL[i] += l; busR[i] += r; }
                 dlyL[i] += l * gD; dlyR[i] += r * gD;
                 revL[i] += l * gV; revR[i] += r * gV;
             }
             tr.peak.store(tpk, std::memory_order_relaxed);
-            trackGL[t] = tgL; trackGR[t] = tgR; trackGD[t] = tgD; trackGV[t] = tgV;
+            gTrkL[t] = tgL; gTrkR[t] = tgR; gTrkD[t] = tgD; gTrkV[t] = tgV;
         }
 
         // master FX
@@ -756,4 +772,103 @@ void Engine::process(float *out, int frames) {
         peak.store(pk, std::memory_order_relaxed);
         done += n;
     }
+}
+
+// ---------------------------------------------------------------- host sync + repeatable dice (plugin)
+
+int Engine::scaledProb(int p, int t) const {
+    if (p >= 100) return p;   // 100% steps are never touched, so the backbone stays solid
+    const float d = clampf(density.load(std::memory_order_relaxed) + trackDensity[std::clamp(t, 0, kTracks - 1)].load(std::memory_order_relaxed) - 0.5f, 0.f, 1.f);
+    if (d < 0.5f) return (int)std::lround(p * d * 2.f);
+    return (int)std::lround(p + (100 - p) * (d - 0.5f) * 2.f);
+}
+
+static inline uint32_t mix32(uint32_t h) {
+    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16; return h;
+}
+
+/** Locked dice: the rolls for a step depend only on (seed, track, where the step sits in the song),
+ *  so playing, looping or rendering the same part of the song gives the same result. */
+void Engine::seedStep(int t, long long k, int mult, uint32_t salt) {
+    if (diceMode.load(std::memory_order_relaxed) == 0) return;
+    long long pos = patStart * (long long)mult + k;            // absolute position in this track's steps
+    const int bars = diceBars.load(std::memory_order_relaxed);
+    if (bars > 0) { long long period = (long long)bars * 16 * mult; pos %= period; if (pos < 0) pos += period; }
+    uint32_t h = mix32((uint32_t)diceSeed.load(std::memory_order_relaxed) * 0x9e3779b9u + 0x1234567u);
+    h = mix32(h ^ (uint32_t)(t * 0x85ebca6bu + mult * 0x27d4eb2fu + salt));
+    h = mix32(h ^ (uint32_t)pos);
+    h = mix32(h ^ (uint32_t)(pos >> 32));
+    seqRng.s = h | 1u;
+    seqRng.next();
+}
+
+int Engine::masterLenOf(int pattern) const {
+    const Pattern &P = patterns[std::clamp(pattern, 0, kPatterns - 1)];
+    int masterLen = 1;
+    for (int t = 0; t < kTracks; ++t) {
+        int m = 1 << std::clamp((int)P.res[t], 0, 2);
+        masterLen = std::max(masterLen, (std::clamp((int)P.length[t], 1, kMaxSteps) + m - 1) / m);
+    }
+    return masterLen;
+}
+
+void Engine::locate(double pos) {
+    songPos = pos; lastBoundary = -1; lastClickBeat = -1;
+    const double p = std::max(0.0, pos);
+    int cp = queuedPattern.load();
+    if (songMode.load() && songLen.load() > 0) {
+        // walk the song from the top (row 0 starts at the host's zero) to find the row we're in
+        const int n = songLen.load();
+        double total = 0;
+        for (int r = 0; r < n; ++r) total += (double)masterLenOf(songPat[r]) * std::max(1, (int)songRep[r]);
+        double q = p;
+        if (q >= total) {
+            if (songLoop.load() && total > 0) q = std::fmod(q, total);
+            else { stopNow(); return; }
+        }
+        double acc = p - q;   // start of this pass through the song
+        for (int r = 0; r < n; ++r) {
+            const int ml = masterLenOf(songPat[r]);
+            const int reps = std::max(1, (int)songRep[r]);
+            if (q < (double)ml * reps || r == n - 1) {
+                int rep = std::clamp((int)(q / ml), 0, reps - 1);
+                songRow.store(r); songRepeat.store(rep);
+                cp = std::clamp((int)songPat[r], 0, kPatterns - 1);
+                patStart = (long long)std::llround(acc + (double)ml * rep);
+                break;
+            }
+            q -= (double)ml * reps; acc += (double)ml * reps;
+        }
+    } else {
+        const int ml = masterLenOf(cp);
+        patStart = (long long)std::floor(p / ml) * ml;
+    }
+    curPattern.store(cp); queuedPattern.store(cp);
+    const Pattern &P = patterns[cp];
+    for (int t = 0; t < kTracks; ++t) {
+        Track &tr = tracks[t];
+        const int mult = 1 << std::clamp((int)P.res[t], 0, 2);
+        const double tpos = (pos - (double)patStart) * mult;
+        tr.nextK = tpos <= 0.0 ? 0 : (long long)std::ceil(tpos - 1e-6);
+        tr.pre = true; tr.lpre = false; tr.ratchLeft = 0; tr.skipK.store(-1);
+        if (!tr.arp.live) tr.arp.running = false;
+    }
+    playing.store(true);
+}
+
+void Engine::hostSync(bool hostPlaying, double ppq, double hostBpm) {
+    if (hostBpm > 1.0) bpm.store((float)std::clamp(hostBpm, 20.0, 400.0));
+    if (!hostPlaying) {
+        if (hostWasPlaying || playing.load(std::memory_order_relaxed)) stopNow();
+        hostWasPlaying = false;
+        return;
+    }
+    const double pos = ppq * 4.0;   // quarter notes -> 1/16 steps
+    if (!hostWasPlaying || !playing.load(std::memory_order_relaxed)) locate(pos);
+    else {
+        const double drift = pos - songPos;
+        if (std::fabs(drift) > 0.25) locate(pos);        // loop, jump or scrub
+        else songPos = pos;                               // tiny drift: just follow the host
+    }
+    hostWasPlaying = true;
 }

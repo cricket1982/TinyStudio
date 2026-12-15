@@ -52,6 +52,11 @@ Sources:
   - Each Surge track is a full Surge instance, so it's the heaviest engine.
 - All TinyBox engines carry over: classic and unusual drums, physically modelled percussion, slicer, sampler, granular, and the poly, FM, FM4, analog, wavetable, West Coast, phase-distortion, formant and PM voice synths.
 
+## VST3 plugin (Reaper)
+TinyStudio also runs as a VST3 instrument on Windows, sharing this app's sound engine: it follows the DAW's tempo and
+transport, has a main output plus 8 separate track outputs, MIDI in/out, and extra probability tools (locked dice,
+density, random velocity/pitch per step). See [`plugin/README.md`](plugin/README.md).
+
 ## Building
 - **GitHub:** push a tag like `v0.2` (or publish a Release). The workflow fetches Surge XT, builds a signed APK and attaches it to the release. See `GITHUB_SETUP.md` for the signing secret. Without the secret, the build still works but uses a temporary key.
   - If the Surge XT part fails to compile, the workflow builds the app again **without** Surge XT, so you still get an APK. A warning appears on the run, and the errors are saved as the `surge-build-log` artifact.

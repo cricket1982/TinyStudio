@@ -32,6 +32,7 @@ struct TrigParams {
     int nnotes = 1;
     int chord = 0;         // synth chord type
     float gateSamples = -1; // <0 = hold until noteOff
+    float rnd = -2.f;       // the step's own "Random" mod value (-1..1); < -1.5 = roll a fresh one
 };
 
 struct Sample {

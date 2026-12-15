@@ -9,3 +9,7 @@ local.properties
 # Surge XT source + packed sounds (fetched by scripts/fetch-surge.sh)
 /surge/
 app/src/main/assets/surge-data.zip
+
+# plugin builds
+plugin/build*/
+plugin/dist/

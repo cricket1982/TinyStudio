@@ -52,6 +52,8 @@ struct Step {
     // chance + condition for the step's p-locks (separate from the note's own prob / cond)
     uint8_t lprob = 100, lcond = 0;
     uint8_t lflags = 0;   // bit0: roll each lock separately, bit1: lock-only step (changes the sound, no new note)
+    uint8_t vrand = 0;    // random velocity spread (+/- 0..127) on each hit
+    uint8_t nrand = 0;    // random note spread (+/- 0..24 semitones; on the slicer: nearby slices) on each hit
     float lock[kTrackParams];
     Step() { for (float &l : lock) l = -1.f; }
 };
@@ -195,7 +197,27 @@ public:
     SpscQueue<Retired, 256> retired;
 
     void setParam(int t, int i, float v) { tracks[t].base[i] = v; tracks[t].active[i] = v; }
+
+    // ---- host sync (plugin): call on the audio thread before process() for each host block.
+    // ppq = host position in quarter notes; the sequencer follows the host's tempo, transport and jumps.
+    void hostSync(bool hostPlaying, double ppq, double hostBpm);
+    void locate(double stepPos);            // jump the sequencer to an absolute 1/16 position and play from there
+
+    // ---- dice: repeatable probability. 0 = free (new rolls every pass), 1 = locked to the song position
+    std::atomic<int> diceMode{0};
+    std::atomic<int> diceSeed{1};
+    std::atomic<int> diceBars{0};           // locked: rolls repeat every N bars (0 = never, the whole song is fixed)
+    std::atomic<float> density{0.5f};       // 0.5 = as written; lower thins out chance steps, higher fills them in (100% steps never change)
+    std::atomic<float> trackDensity[kTracks];   // the same, per track (adds to the global one)
+
+    // ---- separate outputs (plugin). route 0 = main mix, 1 = the track's own output (its sends still feed the main FX)
+    std::atomic<int> route[kTracks];
+    float *trackOutL[kTracks] = {nullptr}, *trackOutR[kTracks] = {nullptr};   // set by the host wrapper before process()
+    // every note the sequencer / arp / live input plays (plugin MIDI out). frame = offset into this process() call
+    void (*trigHook)(void *user, int track, int frame, const TrigParams &tp, bool noteOff) = nullptr;
+    void *trigUser = nullptr;
     void post(const Cmd &c) { cmds.push(c); }
+    void drainCommands() { Cmd c; nev = 0; while (cmds.pop(c)) handleCmd(c); nev = 0; }   // only while the audio thread is stopped
     void freeRetired();
 
     float sr;
@@ -214,6 +236,12 @@ private:
 
     double songPos = 0; long long patStart = 0;
     Rng rng{12345};
+    Rng seqRng{777};                         // sequencer decisions (chance, lock chance, step random)
+    bool hostWasPlaying = false;
+    int masterLenOf(int pattern) const;
+    void seedStep(int t, long long k, int mult, uint32_t salt);
+    int scaledProb(int p, int t) const;
+    float gTrkL[kTracks], gTrkR[kTracks], gTrkD[kTracks], gTrkV[kTracks];   // mixer gain ramps
     struct Ev { int track; int offset; TrigParams tp; int kind = 0; };   // kind 1 = lock-only (no trigger)
     static constexpr int kMaxEv = 256;
     Ev evs[kMaxEv]; int nev = 0;

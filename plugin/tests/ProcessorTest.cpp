@@ -1,0 +1,210 @@
+// TinyStudio plugin - processor test: fake host transport, outputs, MIDI out, dice, loops, state, UI snapshots.
+// Build with -DTS_BUILD_TESTS=ON and run: TinyStudioTest [folder-for-screenshots]
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include <cstdio>
+#include <set>
+
+using namespace juce;
+
+struct FakeHead : AudioPlayHead {
+    bool playing = true; double ppq = 0, bpm = 120;
+    Optional<PositionInfo> getPosition() const override {
+        PositionInfo p; p.setIsPlaying(playing); p.setPpqPosition(ppq); p.setBpm(bpm); p.setTimeSignature(TimeSignature{4, 4}); return p;
+    }
+};
+static double energy(const AudioBuffer<float> &b, int c0, int c1) { double e = 0; for (int c = c0; c <= c1; ++c) for (int i = 0; i < b.getNumSamples(); ++i) e += b.getSample(c, i) * b.getSample(c, i); return e; }
+static int fails = 0;
+static void check(bool ok, const char *what) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); if (!ok) ++fails; }
+
+int main(int argc, char **argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    ScopedJuceInitialiser_GUI gui;
+    TinyStudioProcessor p;
+    auto layout = p.getBusesLayout();
+    p.setBusesLayout(layout);
+    FakeHead head; p.setPlayHead(&head);
+    p.prepareToPlay(48000, 512);
+    const int nch = p.getTotalNumOutputChannels();
+    check(nch == 18, "18 output channels (main + 8 stereo track outs)");
+    AudioBuffer<float> buf(nch, 512); MidiBuffer midi;
+    const double blk = 512.0 / 48000.0 * 120.0 / 60.0;
+    auto block = [&] { buf.clear(); midi.clear(); p.processBlock(buf, midi); head.ppq += blk; };
+    auto stop = [&] { head.playing = false; block(); };
+
+    // ---- stopped = silent
+    head.playing = false; double e = 0; for (int i = 0; i < 40; ++i) { block(); e += energy(buf, 0, 1); }
+    check(e < 0.01, "silent while the host is stopped");
+
+    // ---- plays with the host
+    head.playing = true; head.ppq = 0; e = 0; for (int i = 0; i < 188; ++i) { block(); e += energy(buf, 0, 17); }
+    stop();
+    check(e > 10, "plays when the host plays");
+
+    // ---- routing: track 3 (hats) to its own output
+    p.setRoute(2, 1); p.midiOut.store(true);
+    head.playing = true; head.ppq = 0; double eMain = 0, eOwn3 = 0, eOther = 0; int notes = 0;
+    for (int i = 0; i < 188; ++i) {
+        block(); eMain += energy(buf, 0, 1); eOwn3 += energy(buf, 6, 7);
+        for (int t = 0; t < 8; ++t) if (t != 2) eOther += energy(buf, 2 + t * 2, 3 + t * 2);
+        for (auto m : midi) if (m.getMessage().isNoteOn()) ++notes;
+    }
+    stop();
+    check(eOwn3 > 1 && eOther < 1e-6, "track 3 comes out of its own output (pins 7-8), the others stay silent");
+    check(eMain > 1, "the rest is still on the main output");
+    check(notes > 8, "MIDI out sends the sequencer's notes");
+
+    // ---- dice: capture hat (channel 3) hits over 2 bars, twice
+    auto capture = [&](double start, double bars) {
+        std::vector<long long> ev; head.ppq = start; head.playing = true; long long f = 0;
+        for (int b = 0; b < (int)(bars * 4 / blk); ++b) { block(); for (auto m : midi) if (m.getMessage().isNoteOn() && m.getMessage().getChannel() == 3) ev.push_back(f + m.samplePosition); f += 512; }
+        stop(); return ev;
+    };
+    auto *lock = p.params.getParameter("dicelock");
+    lock->setValueNotifyingHost(0.f);
+    auto a1 = capture(0, 4), a2 = capture(0, 4);
+    check(a1 != a2, "free dice: two passes differ");
+    lock->setValueNotifyingHost(1.f);
+    auto b1 = capture(0, 4), b2 = capture(0, 4);
+    check(b1 == b2 && !b1.empty(), "locked dice: two passes are identical");
+    auto c1 = capture(8, 2);
+    auto c2 = capture(8, 2);
+    check(c1 == c2, "locked dice: starting mid-song repeats too");
+    p.params.getParameter("seed")->setValueNotifyingHost(p.params.getParameter("seed")->convertTo0to1(77));
+    auto d1 = capture(0, 4);
+    check(d1 != b1, "a new seed gives new rolls");
+    p.params.getParameter("dicebars")->setValueNotifyingHost(p.params.getParameter("dicebars")->convertTo0to1(1));   // repeat every bar
+    auto r1 = capture(0, 4);
+    {   // bar 1 hits == bar 2 hits (offset by one bar = 96000 frames)
+        std::vector<long long> bar1, bar2; for (auto f : r1) { long long st = (f + 3000) / 6000; if (st < 16) bar1.push_back(st); else if (st < 32) bar2.push_back(st - 16); }
+        if (bar1 != bar2) { printf("bar1:"); for (auto f : bar1) printf(" %lld", f); printf("\nbar2:"); for (auto f : bar2) printf(" %lld", f); printf("\n"); }
+        check(bar1 == bar2 && !bar1.empty(), "dice repeat '1 bar': every bar rolls the same");
+    }
+    p.params.getParameter("dicebars")->setValueNotifyingHost(0.f);
+    // density
+    auto *dens = p.params.getParameter("density");
+    dens->setValueNotifyingHost(0.f); auto z = capture(0, 4);
+    dens->setValueNotifyingHost(1.f); auto f1 = capture(0, 4);
+    dens->setValueNotifyingHost(.5f);
+    check(z.empty() && f1.size() == 64, "density: 0 drops every chance step (the starter hats are all chance steps), 1 plays them all");
+    printf("      (hats over 4 bars: density 0 -> %d, as written -> %d, density 1 -> %d)\n", (int)z.size(), (int)b1.size(), (int)f1.size());
+
+    // ---- per-track density + random note/velocity (locked dice -> repeatable)
+    {
+        auto *td = p.params.getParameter("tdens3");
+        td->setValueNotifyingHost(0.f); auto h0 = capture(0, 4); td->setValueNotifyingHost(.5f);
+        check(h0.empty(), "track density 0 silences track 3's chance steps");
+        auto &P = p.engine().patterns[0];
+        for (int i = 0; i < 16; i += 2) { auto &st = P.steps[6][i]; st.on = 1; st.nrand = 12; st.vrand = 40; }
+        auto notes = [&] {
+            std::vector<int> n; head.ppq = 0; head.playing = true;
+            for (int b = 0; b < (int)(8 / blk); ++b) { block(); for (auto m : midi) if (m.getMessage().isNoteOn() && m.getMessage().getChannel() == 7) n.push_back(m.getMessage().getNoteNumber() * 1000 + m.getMessage().getVelocity()); }
+            stop(); return n;
+        };
+        auto n1 = notes(), n2 = notes();
+        std::set<int> pitches; for (int v : n1) pitches.insert(v / 1000);
+        check(n1 == n2 && pitches.size() > 3, "random note/velocity ranges vary the hits, and repeat exactly with the dice locked");
+        for (auto &st : P.steps[6]) st = Step();
+    }
+
+    // ---- loop: ppq jumps back from 8 to 0 (Reaper's loop) while playing
+    {
+        head.ppq = 0; head.playing = true; std::vector<long long> kick; long long f = 0;
+        for (int b = 0; b < 3 * (int)(8 / blk); ++b) {
+            buf.clear(); midi.clear(); p.processBlock(buf, midi);
+            for (auto m : midi) if (m.getMessage().isNoteOn() && m.getMessage().getChannel() == 1) kick.push_back(f + m.samplePosition);
+            head.ppq += blk; if (head.ppq >= 8.0) head.ppq -= 8.0; f += 512;
+        }
+        stop();
+        bool even = kick.size() >= 23;
+        for (size_t i = 1; i < kick.size(); ++i) if (std::abs((kick[i] - kick[i - 1]) - 24000) > 600) even = false;
+        printf("      loop x3: %d kicks\n", (int)kick.size());
+        check(even, "Reaper loop (2 bars, 3 times): kicks stay on every beat across the jumps");
+    }
+    // ---- tempo follow: 90 bpm -> kicks every 32000 frames
+    {
+        head.bpm = 90; head.ppq = 0; head.playing = true; std::vector<long long> kick; long long f = 0;
+        const double b90 = 512.0 / 48000.0 * 90.0 / 60.0;
+        for (int b = 0; b < 400; ++b) { buf.clear(); midi.clear(); p.processBlock(buf, midi); for (auto m : midi) if (m.getMessage().isNoteOn() && m.getMessage().getChannel() == 1) kick.push_back(f + m.samplePosition); head.ppq += b90; f += 512; }
+        stop(); head.bpm = 120;
+        bool ok = kick.size() > 4; for (size_t i = 1; i < kick.size(); ++i) if (std::abs((kick[i] - kick[i - 1]) - 32000) > 600) ok = false;
+        check(ok, "follows the host tempo (90 BPM)");
+    }
+
+    // ---- state: build something, save, wipe, load, compare
+    {
+        auto &eng = p.engine();
+        p.setMachine(5, defs::PLAITS); p.setParam(5, 3, .123f);
+        p.setInsert(1, 0, 22);
+        Step &s = eng.patterns[2].steps[4][7]; s.on = 1; s.prob = 33; s.cond = 12; s.ratchet = 3; s.micro = -5; s.lock[6] = .77f; s.lprob = 40; s.lflags = 1;
+        eng.patterns[2].length[4] = 23; eng.patterns[2].res[4] = 1;
+        eng.tracks[3].modSrc[2] = MS_GLFO1 + 1; eng.tracks[3].modDst[2] = 5;
+        eng.lfos[1].dest[0] = 3 * defs::DEST_STRIDE + 6; eng.lfos[1].depth[0] = .4f;
+        eng.songPat[0] = 2; eng.songRep[0] = 3; eng.songPat[1] = 0; eng.songRep[1] = 1; eng.songLen.store(2); eng.songMode.store(true);
+        p.setMasterFx(1, 23);
+        p.setRoute(6, 1);
+        p.selectPattern(3);
+        MemoryBlock st; p.getStateInformation(st);
+        p.initProject();
+        check(eng.patterns[2].steps[4][7].on == 0, "init clears the project");
+        p.setStateInformation(st.getData(), (int)st.getSize());
+        const Step &r = eng.patterns[2].steps[4][7];
+        check(r.on && r.prob == 33 && r.cond == 12 && r.ratchet == 3 && r.micro == -5 && std::abs(r.lock[6] - .77f) < 1e-4 && r.lprob == 40 && r.lflags == 1, "state: step, chance, condition, ratchet, micro, p-lock restored");
+        check(eng.patterns[2].length[4] == 23 && eng.patterns[2].res[4] == 1, "state: length + resolution restored");
+        check(p.extras[5].machine == defs::PLAITS && std::abs(p.getParam(5, 3) - .123f) < 1e-4, "state: engine + knob restored");
+        check(p.extras[1].insType[0] == 22 && p.mfxType[1] == 23, "state: inserts + master FX restored");
+        check(eng.tracks[3].modSrc[2] == MS_GLFO1 + 1 && eng.tracks[3].modDst[2] == 5, "state: mod matrix restored");
+        check(eng.lfos[1].dest[0] == 3 * defs::DEST_STRIDE + 6 && std::abs(eng.lfos[1].depth[0] - .4f) < 1e-4, "state: LFO restored");
+        check(eng.songLen.load() == 2 && eng.songPat[0] == 2 && eng.songRep[0] == 3 && eng.songMode.load(), "state: song restored");
+        check(eng.route[6].load() == 1 && eng.route[2].load() == 1, "state: outputs restored");
+        check(eng.queuedPattern.load() == 3, "state: selected pattern restored");
+        MemoryBlock st2; p.getStateInformation(st2);
+        check(st == st2, "state: save -> load -> save is identical");
+        // song mode with host sync: row 1 = pattern C x3 (3 bars), row 2 = pattern A
+        head.ppq = 3 * 4 + 0.5; head.playing = true; block(); block();
+        check(eng.curPattern.load() == 0 && eng.songRow.load() == 1, "song mode: bar 4 in Reaper lands on song row 2");
+        head.ppq = 1 * 4 + 0.5; block(); block();
+        check(eng.curPattern.load() == 2 && eng.songRow.load() == 0, "song mode: jumping back to bar 2 lands on row 1");
+        stop();
+        eng.songMode.store(false);
+    }
+
+    // ---- import an app-style project (no plugin section, old LFO stride, Surge track)
+    {
+        auto o = new DynamicObject();
+        o->setProperty("format", "tinystudio-1"); o->setProperty("name", "from tablet"); o->setProperty("bpm", 97.0);
+        Array<var> tracks; auto t0 = new DynamicObject(); t0->setProperty("machine", 26); tracks.add(var(t0)); o->setProperty("tracks", tracks);
+        Array<var> lfos; auto l0 = new DynamicObject(); Array<var> d; d.add(1 * 16 + 3); d.add(-1); d.add(-1); l0->setProperty("dest", d); lfos.add(var(l0)); o->setProperty("lfos", lfos);
+        File f = File::getSpecialLocation(File::tempDirectory).getChildFile("ts_app_project.json");
+        f.replaceWithText(JSON::toString(var(o)));
+        String err; bool ok = p.importProjectFile(f, err);
+        check(ok && p.extras[0].machine == M_SYNTH && p.engine().lfos[0].dest[0] == 1 * defs::DEST_STRIDE + 3, "imports an app project (Surge XT track -> Poly Synth, old LFO targets converted)");
+    }
+
+    // ---- UI snapshots of every page
+    if (argc > 1) {
+        p.initProject();
+        auto &eng = p.engine();
+        for (int i = 0; i < 16; ++i) { auto &s = eng.patterns[0].steps[6][i]; if (i % 3 == 0) { s.on = 1; s.prob = (uint8_t)(30 + i * 4); s.note = (uint8_t)(48 + i); } }
+        eng.patterns[0].steps[2][5].lock[1] = .2f; eng.patterns[0].steps[2][6].cond = 12; eng.patterns[0].steps[2][10].ratchet = 3;
+        p.setInsert(2, 0, 23);
+        head.ppq = 2.25; head.playing = true; for (int i = 0; i < 20; ++i) block();
+        std::unique_ptr<TinyStudioEditor> ed(dynamic_cast<TinyStudioEditor *>(p.createEditor()));
+        ed->setSize(1280, 820);
+        ed->ui.selectTrack(2);
+        for (int pg = 0; pg < 8; ++pg) {
+            if (pg == 0) ed->ui.step = 5;
+            if (pg == 1) ed->ui.step = -1;
+            ed->showPage(pg); ed->refreshAll(); ed->resized();
+            for (int i = 0; i < 3; ++i) { MessageManager::getInstance()->runDispatchLoopUntil(30); }
+            auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.f);
+            File out = File(argv[1]).getChildFile("page" + String(pg) + ".png"); out.deleteFile();
+            FileOutputStream os(out); PNGImageFormat().writeImageToStream(img, os);
+        }
+        printf("wrote 8 page snapshots to %s\n", argv[1]);
+        stop();
+    }
+    p.releaseResources();
+    printf(fails ? "\n%d FAILED\n" : "\nALL PASSED\n", fails);
+    return fails ? 1 : 0;
+}
