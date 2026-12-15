@@ -1,11 +1,13 @@
 # Builds the TinyStudio VST3 for Windows (64-bit), cross-compiled with MinGW-w64 on Linux.
-# Run it from the Actions tab ("Run workflow"), or push a tag like vst-0.1 to also attach a zip to a release.
+# Runs when the plugin or engine changes; also from the Actions tab ("Run workflow"), or push a tag like vst-0.1 to attach a zip to a release.
 name: Build VST3 (Windows)
 
 on:
   workflow_dispatch:
   push:
     tags: ['vst-*']
+    branches: ['vst3-plugin', 'main', 'master']
+    paths: ['plugin/**', 'app/src/main/cpp/**', '.github/workflows/build-vst3.yml']
 
 permissions:
   contents: write
