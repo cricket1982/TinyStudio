@@ -43,7 +43,7 @@ TinyStudioProcessor::TinyStudioProcessor()
     pSwing = params.getRawParameterValue("swing");
     for (int t = 0; t < kTracks; ++t) pMute[t] = params.getRawParameterValue("mute" + juce::String(t + 1));
     for (int t = 0; t < kTracks; ++t) pTDens[t] = params.getRawParameterValue("tdens" + juce::String(t + 1));
-    initProject();
+    newProject();   // your saved default if there is one, otherwise the starter beat
 }
 
 TinyStudioProcessor::~TinyStudioProcessor() { eng->trigHook = nullptr; }
@@ -630,7 +630,7 @@ void TinyStudioProcessor::fromJson(const juce::var &o) {
         }
         e.songLen.store(n);
     }
-    e.songMode.store((bool)o.getProperty("songMode", false) && e.songLen.load() > 0);
+    e.songMode.store(false);   // the plugin arranges with Reaper (or the automatable Pattern parameter), not song mode
     e.songLoop.store((bool)o.getProperty("songLoop", true));
     if (auto *la = o["lfos"].getArray()) {
         for (int k = 0; k < juce::jmin(kLfos, la->size()); ++k) {
@@ -678,6 +678,34 @@ bool TinyStudioProcessor::importProjectFile(const juce::File &f, juce::String &e
 
 bool TinyStudioProcessor::exportProjectFile(const juce::File &f) {
     return f.replaceWithText(juce::JSON::toString(toJson()));
+}
+
+// ---------------------------------------------------------------- default project for new instances
+juce::File TinyStudioProcessor::defaultFile() {
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("TinyStudio").getChildFile("default-project.tinystudio");
+}
+bool TinyStudioProcessor::hasDefault() { return defaultFile().existsAsFile(); }
+
+bool TinyStudioProcessor::saveAsDefault() {
+    juce::MemoryBlock mb; getStateInformation(mb);
+    auto f = defaultFile();
+    if (!f.getParentDirectory().createDirectory()) return false;
+    return f.replaceWithData(mb.getData(), mb.getSize());
+}
+
+bool TinyStudioProcessor::clearDefault() { return defaultFile().deleteFile(); }
+
+void TinyStudioProcessor::newProject() {
+    juce::MemoryBlock mb;
+    if (hasDefault() && defaultFile().loadFileAsData(mb) && mb.getSize() > 0) {
+        if (auto xml = getXmlFromBinary(mb.getData(), (int)mb.getSize()); xml && xml->hasTagName("TinyStudio")) {
+            setStateInformation(mb.getData(), (int)mb.getSize());
+            return;
+        }
+    }
+    initProject();
+    for (auto *prm : getParameters())
+        if (auto *rp = dynamic_cast<juce::RangedAudioParameter *>(prm)) rp->setValueNotifyingHost(rp->getDefaultValue());
 }
 
 juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter() { return new TinyStudioProcessor(); }

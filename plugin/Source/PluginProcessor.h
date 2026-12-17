@@ -77,6 +77,12 @@ public:
     void setMute(int t, bool m);
     void setRoute(int t, int r) { eng->route[t].store(r); }
     void initProject();
+    /** start over: your saved default if there is one, otherwise the starter beat */
+    void newProject();
+    static juce::File defaultFile();
+    static bool hasDefault();
+    bool saveAsDefault();
+    static bool clearDefault();
     juce::var toJson() const;
     void fromJson(const juce::var &v);
     bool importProjectFile(const juce::File &f, juce::String &err);

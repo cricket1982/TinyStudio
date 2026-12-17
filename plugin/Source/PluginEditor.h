@@ -73,4 +73,3 @@ std::unique_ptr<Page> makeSamplePage(UiState &);
 std::unique_ptr<Page> makeMixPage(UiState &);
 std::unique_ptr<Page> makeFxPage(UiState &);
 std::unique_ptr<Page> makeLfoPage(UiState &);
-std::unique_ptr<Page> makeSongPage(UiState &);

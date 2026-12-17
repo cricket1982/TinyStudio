@@ -244,9 +244,21 @@ public:
             editor.askText("Rename project", proc.projectName, [this](juce::String n) { proc.projectName = n; });
         });
         m.addSeparator();
-        m.addItem("New project (clear everything)...", [this] {
-            editor.confirm("New project", "Clear every pattern, sound, sample and setting and start again from the starter beat?", "Clear everything",
-                           [this] { proc.initProject(); ui.selectTrack(0); editor.refreshAll(); });
+        const bool hasDef = TinyStudioProcessor::hasDefault();
+        m.addItem(hasDef ? "New project (from your default)..." : "New project (clear everything)...", [this, hasDef] {
+            editor.confirm("New project", hasDef ? "Replace everything with your saved default project?" : "Clear every pattern, sound, sample and setting and start again from the starter beat?",
+                           hasDef ? "Load default" : "Clear everything",
+                           [this] { proc.newProject(); ui.selectTrack(proc.uiStepTrack.load()); editor.refreshAll(); });
+        });
+        m.addItem("Save as default for new instances...", [this] {
+            editor.confirm("Save as default", "New TinyStudio instances (and New project) will start exactly like this: patterns, sounds, samples, effects and settings.\n\n"
+                           "Saved in " + TinyStudioProcessor::defaultFile().getFullPathName(), "Save default", [this] {
+                if (!proc.saveAsDefault()) editor.showMessage("Save as default", "Couldn't write " + TinyStudioProcessor::defaultFile().getFullPathName());
+                else editor.showMessage("Save as default", "Saved. New instances will open with this setup.");
+            });
+        });
+        m.addItem("Forget saved default", hasDef, false, [this] {
+            editor.confirm("Forget saved default", "New instances will open with the built-in starter beat again.", "Forget it", [this] { TinyStudioProcessor::clearDefault(); });
         });
         m.addItem("Panic (all notes off)", [this] { proc.engine().post({C_PANIC, 0, 0, 0, nullptr}); });
         m.addSeparator();
@@ -388,14 +400,14 @@ private:
 };
 
 // ---------------------------------------------------------------- editor
-static const char *kTabNames[] = {"SEQ", "SOUND", "MOD / ARP", "SAMPLE", "MIX", "FX", "LFO", "SONG"};
+static const char *kTabNames[] = {"SEQ", "SOUND", "SAMPLE", "MOD / LFO", "MIX", "FX"};
 
 TinyStudioEditor::TinyStudioEditor(TinyStudioProcessor &p) : AudioProcessorEditor(&p), ui(p), proc(p) {
     top = std::make_unique<TopBar>(*this, ui);
     tracks = std::make_unique<TrackList>(*this, ui);
     addAndMakeVisible(*top); addAndMakeVisible(*tracks);
-    pages.push_back(makeSeqPage(ui)); pages.push_back(makeSoundPage(ui)); pages.push_back(makeModPage(ui)); pages.push_back(makeSamplePage(ui));
-    pages.push_back(makeMixPage(ui)); pages.push_back(makeFxPage(ui)); pages.push_back(makeLfoPage(ui)); pages.push_back(makeSongPage(ui));
+    pages.push_back(makeSeqPage(ui)); pages.push_back(makeSoundPage(ui)); pages.push_back(makeSamplePage(ui)); pages.push_back(makeModPage(ui));
+    pages.push_back(makeMixPage(ui)); pages.push_back(makeFxPage(ui));
     for (int i = 0; i < (int)pages.size(); ++i) {
         auto b = std::make_unique<Btn>();
         b->text = [i] { return juce::String(kTabNames[i]); };
@@ -469,7 +481,7 @@ void TinyStudioEditor::filesDropped(const juce::StringArray &files, int, int) {
     if (f.hasFileExtension("json")) { juce::String err; if (!proc.importProjectFile(f, err)) showMessage("Import", err); refreshAll(); return; }
     if (!usesSample(ui.machine())) proc.setMachine(ui.track, 9);
     if (!proc.loadSample(ui.track, f)) showMessage("Sample", "Couldn't read " + f.getFileName());
-    showPage(3);
+    showPage(2);
     refreshAll();
 }
 

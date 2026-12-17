@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
         eng.patterns[2].length[4] = 23; eng.patterns[2].res[4] = 1;
         eng.tracks[3].modSrc[2] = MS_GLFO1 + 1; eng.tracks[3].modDst[2] = 5;
         eng.lfos[1].dest[0] = 3 * defs::DEST_STRIDE + 6; eng.lfos[1].depth[0] = .4f;
-        eng.songPat[0] = 2; eng.songRep[0] = 3; eng.songPat[1] = 0; eng.songRep[1] = 1; eng.songLen.store(2); eng.songMode.store(true);
+        eng.songPat[0] = 2; eng.songRep[0] = 3; eng.songPat[1] = 0; eng.songRep[1] = 1; eng.songLen.store(2);
         p.setMasterFx(1, 23);
         p.setRoute(6, 1);
         p.selectPattern(3);
@@ -155,17 +155,11 @@ int main(int argc, char **argv) {
         check(p.extras[1].insType[0] == 22 && p.mfxType[1] == 23, "state: inserts + master FX restored");
         check(eng.tracks[3].modSrc[2] == MS_GLFO1 + 1 && eng.tracks[3].modDst[2] == 5, "state: mod matrix restored");
         check(eng.lfos[1].dest[0] == 3 * defs::DEST_STRIDE + 6 && std::abs(eng.lfos[1].depth[0] - .4f) < 1e-4, "state: LFO restored");
-        check(eng.songLen.load() == 2 && eng.songPat[0] == 2 && eng.songRep[0] == 3 && eng.songMode.load(), "state: song restored");
+        check(eng.songLen.load() == 2 && eng.songPat[0] == 2 && eng.songRep[0] == 3 && !eng.songMode.load(), "state: song rows kept, song mode off");
         check(eng.route[6].load() == 1 && eng.route[2].load() == 1, "state: outputs restored");
         check(eng.queuedPattern.load() == 3, "state: selected pattern restored");
         MemoryBlock st2; p.getStateInformation(st2);
         check(st == st2, "state: save -> load -> save is identical");
-        // song mode with host sync: row 1 = pattern C x3 (3 bars), row 2 = pattern A
-        head.ppq = 3 * 4 + 0.5; head.playing = true; block(); block();
-        check(eng.curPattern.load() == 0 && eng.songRow.load() == 1, "song mode: bar 4 in Reaper lands on song row 2");
-        head.ppq = 1 * 4 + 0.5; block(); block();
-        check(eng.curPattern.load() == 2 && eng.songRow.load() == 0, "song mode: jumping back to bar 2 lands on row 1");
-        stop();
         eng.songMode.store(false);
     }
 
@@ -179,6 +173,24 @@ int main(int argc, char **argv) {
         f.replaceWithText(JSON::toString(var(o)));
         String err; bool ok = p.importProjectFile(f, err);
         check(ok && p.extras[0].machine == M_SYNTH && p.engine().lfos[0].dest[0] == 1 * defs::DEST_STRIDE + 3, "imports an app project (Surge XT track -> Poly Synth, old LFO targets converted)");
+    }
+
+    // ---- save as default -> new instances start from it
+    {
+        TinyStudioProcessor::clearDefault();
+        p.initProject();
+        p.setMachine(5, 20); p.setParam(5, 3, .321f); p.engine().patterns[0].steps[5][3].on = 1;
+        p.params.getParameter("density")->setValueNotifyingHost(.8f);
+        check(p.saveAsDefault(), "save as default writes the file");
+        TinyStudioProcessor q;
+        check(q.extras[5].machine == 20 && std::abs(q.getParam(5, 3) - .321f) < 1e-4 && q.engine().patterns[0].steps[5][3].on && std::abs(q.params.getParameter("density")->getValue() - .8f) < 1e-3,
+              "a new instance opens with the saved default (sounds, steps, density)");
+        q.setMachine(5, 0); q.newProject();
+        check(q.extras[5].machine == 20, "New project goes back to the saved default");
+        TinyStudioProcessor::clearDefault();
+        TinyStudioProcessor r;
+        check(r.extras[5].machine == 5 && !r.engine().patterns[0].steps[5][3].on && std::abs(r.params.getParameter("density")->getValue() - .5f) < 1e-3, "after forgetting it, new instances use the starter beat");
+        p.params.getParameter("density")->setValueNotifyingHost(.5f);
     }
 
     // ---- engine defaults when switching engines (sampler: start at 0, no transpose)
@@ -225,7 +237,7 @@ int main(int argc, char **argv) {
         std::unique_ptr<TinyStudioEditor> ed(dynamic_cast<TinyStudioEditor *>(p.createEditor()));
         ed->setSize(1280, 820);
         ed->ui.selectTrack(2);
-        for (int pg = 0; pg < 8; ++pg) {
+        for (int pg = 0; pg < 6; ++pg) {
             if (pg == 0) ed->ui.step = 5;
             if (pg == 1) ed->ui.step = -1;
             ed->showPage(pg); ed->refreshAll(); ed->resized();
@@ -237,7 +249,7 @@ int main(int argc, char **argv) {
         // sample page with a sample, and the New project dialog
         p.setMachine(2, 9);
         p.loadSample(2, File::getSpecialLocation(File::tempDirectory).getChildFile("ts_browse").getChildFile("snare.wav"));
-        ed->ui.selectTrack(2); ed->showPage(3); ed->refreshAll();
+        ed->ui.selectTrack(2); ed->showPage(1); ed->refreshAll();
         for (int i = 0; i < 3; ++i) MessageManager::getInstance()->runDispatchLoopUntil(30);
         { auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.f); File out = File(argv[1]).getChildFile("sample.png"); out.deleteFile(); FileOutputStream os(out); PNGImageFormat().writeImageToStream(img, os); }
         bool cleared = false;

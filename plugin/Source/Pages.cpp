@@ -176,6 +176,17 @@ public:
     explicit SeqPage(UiState &u) : Page(u), grid(u), overview(u) {
         addAndMakeVisible(grid); addAndMakeVisible(overview);
         grid.onSelect = [this] { repaint(); };
+        sound = makeSoundPage(ui);
+        addChildComponent(*sound);
+        for (int k = 0; k < 2; ++k) {
+            auto b = std::make_unique<Btn>();
+            b->text = [k] { return juce::String(k == 0 ? "SOUND KNOBS" : "ALL TRACKS"); };
+            b->isOn = [this, k] { return showSound == (k == 0); };
+            b->colour = theme::text; b->fontSize = 12.f;
+            b->onClick = [this, k] { showSound = k == 0; resized(); if (auto *p = getParentComponent()) p->resized(); };
+            b->setTooltip(k == 0 ? "Show the selected track's sound knobs here, so you can p-lock without switching tabs." : "Show every track's steps.");
+            addAndMakeVisible(*b); viewBtns.push_back(std::move(b));
+        }
         overview.onTrack = [this] { if (auto *ed = findParentComponentOfClass<TinyStudioEditor>()) ed->refreshAll(); };
         auto P = [this]() -> Pattern & { return ui.eng().patterns[ui.editPattern()]; };
         // ---- tools
@@ -304,7 +315,9 @@ public:
         for (int i = kCondFixed; i < kCondCount; ++i) ab.addItem(conditions()[(size_t)i], true, cur == i, [this, i, lock] { if (auto *st = ui.editStep()) (lock ? st->lcond : st->cond) = (uint8_t)i; });
         m.addSubMenu("A:B (every Nth pass)", ab);
     }
-    int contentHeight(int w) override { return 60 + grid.heightFor(w - 16) + 8 + layoutEditors(w - 16, 0, 0, false) + 12 + 8 * 26 + 30; }
+    int contentHeight(int w) override {
+        return 60 + grid.heightFor(w - 16) + 8 + layoutEditors(w - 16, 0, 0, false) + 12 + 32 + (showSound ? sound->contentHeight(w) : 8 * 26 + 30);
+    }
     /** step editor controls, wrapping onto more rows when narrow; returns the panel height */
     int layoutEditors(int width, int x0, int y0, bool apply) {
         int x = 6, y = 26;
@@ -338,14 +351,20 @@ public:
         const int eh = layoutEditors(r.getWidth(), r.getX(), r.getY(), true);
         editArea = r.removeFromTop(eh);
         r.removeFromTop(12);
-        overview.setBounds(r.removeFromTop(8 * 26));
+        auto vr = r.removeFromTop(28);
+        for (auto &b : viewBtns) b->setBounds(vr.removeFromLeft(120).reduced(2, 0));
+        r.removeFromTop(4);
+        overview.setVisible(!showSound);
+        sound->setVisible(showSound);
+        if (showSound) sound->setBounds(0, r.getY(), getWidth(), sound->contentHeight(getWidth()));
+        else overview.setBounds(r.removeFromTop(8 * 26));
     }
     void paint(juce::Graphics &g) override {
         g.fillAll(theme::bg);
         g.setColour(theme::panel); g.fillRoundedRectangle(editArea.toFloat(), 6.f);
         auto hr = editArea.reduced(10, 4).withHeight(20);
         if (ui.step >= 0)
-            drawHint(g, hr, "STEP " + juce::String(ui.step + 1) + "  -  P-LOCK MODE: knobs on SOUND, MOD and MIX now write locks for this step (yellow). Right-click a knob to clear its lock.", theme::lock, 12.5f);
+            drawHint(g, hr, "STEP " + juce::String(ui.step + 1) + "  -  P-LOCK MODE: the sound knobs below (and on SOUND, MOD and MIX) now write locks for this step (yellow). Right-click a knob to clear its lock.", theme::lock, 12.5f);
         else
             drawHint(g, hr, "Right-click (or Alt-click) a step to edit it: chance, conditions, ratchets, micro-timing, notes and p-locks.  Shift-drag a step to set its chance.");
     }
@@ -353,278 +372,27 @@ public:
         const bool en = ui.step >= 0;
         for (auto &c : editors) c->setEnabled(en);
         if (ui.step >= ui.eng().patterns[ui.editPattern()].length[ui.track]) ui.step = -1;
-        repaint(); grid.repaint(); overview.repaint();
+        repaint(); grid.repaint();
+        if (showSound) {
+            const int h = sound->contentHeight(getWidth());
+            if (sound->getHeight() != h) resized();
+            sound->tick();
+        } else overview.repaint();
         for (auto &c : tools) c->repaint();
         for (auto &c : editors) c->repaint();
+        for (auto &b : viewBtns) b->repaint();
     }
 private:
     StepGrid grid; Overview overview;
+    std::unique_ptr<Page> sound;
+    std::vector<std::unique_ptr<Btn>> viewBtns;
+    bool showSound = true;
     std::vector<std::unique_ptr<juce::Component>> tools, editors;
     juce::Rectangle<int> editArea;
     int eHits = 5, eRot = 0, chance = 50;
 };
 
-// ======================================================================== SOUND
-void enginePicker(UiState &ui, juce::PopupMenu &m, std::function<void()> after) {
-    for (auto &grp : machineGroups()) {
-        juce::PopupMenu sub;
-        for (int id : grp.second) sub.addItem(machines()[(size_t)id].name, true, ui.machine() == id, [&ui, id, after] { ui.proc.setMachine(ui.track, id); if (after) after(); });
-        m.addSubMenu(grp.first, sub);
-    }
-}
-
-void insertPicker(int cur, juce::PopupMenu &m, std::function<void(int)> pick) {
-    m.addItem("Off", true, cur == 0, [pick] { pick(0); });
-    for (auto &grp : insertGroups()) {
-        juce::PopupMenu sub;
-        for (int id : grp.second) sub.addItem(inserts()[(size_t)id].name, true, cur == id, [pick, id] { pick(id); });
-        m.addSubMenu(grp.first, sub);
-    }
-}
-
-class SoundPage : public Page {
-public:
-    explicit SoundPage(UiState &u) : Page(u) { rebuild(); }
-    juce::String signature() {
-        auto &x = ui.proc.extras[ui.track];
-        return juce::String(ui.track) + "/" + juce::String(x.machine) + "/" + juce::String(x.insType[0]) + "/" + juce::String(x.insType[1]);
-    }
-    void rebuild() {
-        sig = signature();
-        groups.clear(); header.clear();
-        const int m = ui.machine();
-        auto eng = std::make_unique<Choice>();
-        eng->label = "Engine (track " + juce::String(ui.track + 1) + ")";
-        eng->text = [this] { return machines()[(size_t)ui.machine()].name; };
-        eng->build = [this](juce::PopupMenu &menu) { enginePicker(ui, menu, nullptr); };
-        eng->colour = theme::track(ui.track);
-        addHeader(std::move(eng), 170);
-        if (isPatchEngine(m)) {
-            for (int k = 0; k < 8; ++k) {
-                auto b = std::make_unique<Btn>();
-                b->text = [this, k] { return patchNames(ui.machine())[(size_t)k]; };
-                b->isOn = [this, k] {
-                    float v = ui.proc.getParam(ui.track, 0);
-                    if (auto *s = ui.editStep()) if (s->lock[0] >= 0) v = s->lock[0];
-                    return sergePatch(v) == k;
-                };
-                b->colour = theme::track(ui.track); b->fontSize = 11.5f;
-                b->onClick = [this, k] {
-                    if (auto *s = ui.editStep()) {   // in p-lock mode a patch locks only that step's wiring
-                        s->lock[0] = (k + .5f) / 8.f;
-                        for (auto &kv : presets(ui.machine())[(size_t)k]) s->lock[kv.first] = kv.second;
-                    } else ui.proc.applyPatch(ui.track, k);
-                };
-                b->setTooltip("Load this patch (sets every knob to its starting value). With a step selected, it p-locks the patch on that step.");
-                addHeader(std::move(b), 82);
-            }
-        }
-        if (m == PLAITS) {
-            auto c = std::make_unique<Choice>();
-            c->label = "Model (p-lockable)";
-            c->text = [this] { float v = ui.proc.getParam(ui.track, 0); if (auto *s = ui.editStep()) if (s->lock[0] >= 0) v = s->lock[0]; return plaitsModels()[(size_t)plaitsModel(v)][0]; };
-            c->build = [this](juce::PopupMenu &menu) {
-                for (int k = 0; k < 24; ++k) menu.addItem(juce::String(k + 1) + "  " + plaitsModels()[(size_t)k][0], [this, k] {
-                    const float v = (k + .5f) / 24.f;
-                    if (auto *s = ui.editStep()) s->lock[0] = v; else ui.proc.setParam(ui.track, 0, v);
-                });
-            };
-            addHeader(std::move(c), 170);
-        }
-        for (int s = 0; s < 2; ++s) {
-            auto c = std::make_unique<Choice>();
-            c->label = s == 0 ? "Insert A" : "Insert B";
-            c->text = [this, s] { return inserts()[(size_t)ui.proc.extras[ui.track].insType[s]].name; };
-            c->build = [this, s](juce::PopupMenu &menu) { insertPicker(ui.proc.extras[ui.track].insType[s], menu, [this, s](int id) { ui.proc.setInsert(ui.track, s, id); }); };
-            c->colour = theme::orange;
-            addHeader(std::move(c), 130);
-        }
-        if (usesSample(m)) {
-            auto b = btn("SAMPLE PAGE", [this] { if (auto *ed = findParentComponentOfClass<TinyStudioEditor>()) ed->showPage(3); }, "Load a sample and set slices.");
-            addHeader(std::move(b), 110);
-        }
-        for (auto &sec : sections(m)) {
-            auto g = std::make_unique<Group>(); g->title = sec.first; g->accent = theme::track(ui.track);
-            for (int i : sec.second) g->add(trackKnob(ui, i));
-            addGroup(std::move(g));
-        }
-        {
-            auto g = std::make_unique<Group>(); g->title = "Track"; g->accent = theme::sub;
-            for (int i = 12; i < 16; ++i) g->add(trackKnob(ui, i));
-            addGroup(std::move(g));
-        }
-        for (int s = 0; s < 2; ++s) {
-            const int ty = ui.proc.extras[ui.track].insType[s];
-            if (ty <= 0) continue;
-            auto g = std::make_unique<Group>(); g->title = juce::String(s == 0 ? "Insert A: " : "Insert B: ") + inserts()[(size_t)ty].name; g->accent = theme::orange;
-            for (int c = 0; c < (int)inserts()[(size_t)ty].params.size(); ++c) { auto k = trackKnob(ui, insIndex(s, c)); k->colour = theme::orange; g->add(std::move(k)); }
-            auto mix = trackKnob(ui, insIndex(s, 6)); mix->colour = theme::orange; g->add(std::move(mix));
-            addGroup(std::move(g));
-        }
-        resized();
-    }
-    void addHeader(std::unique_ptr<juce::Component> c, int w) { addAndMakeVisible(*c); c->getProperties().set("w", w); header.push_back(std::move(c)); }
-    void addGroup(std::unique_ptr<Group> g) { addAndMakeVisible(*g); groups.push_back(std::move(g)); }
-    int contentHeight(int w) override {
-        std::vector<Group *> gs; for (auto &g : groups) gs.push_back(g.get());
-        juce::Component dummy;   // measure without moving
-        int x = 8, y = 0, rowH = 0; const int maxW = w - 16;
-        for (auto *g : gs) { int gw = juce::jmin(g->preferredWidth(maxW), maxW); if (x > 8 && x + gw > maxW + 8) { x = 8; y += rowH + 8; rowH = 0; } rowH = juce::jmax(rowH, g->preferredHeight(gw)); x += gw + 8; }
-        return headerH + 30 + y + rowH + 20;
-    }
-    void resized() override {
-        auto r = getLocalBounds().reduced(8, 6);
-        // header wraps if needed
-        int x = r.getX(), y = r.getY(); headerH = 50;
-        for (auto &c : header) {
-            int w = (int)c->getProperties()["w"];
-            if (x + w > r.getRight()) { x = r.getX(); y += 50; headerH += 50; }
-            const bool boxed = dynamic_cast<Choice *>(c.get()) != nullptr;
-            c->setBounds(boxed ? juce::Rectangle<int>(x, y, w - 6, 44) : juce::Rectangle<int>(x, y + 14, w - 6, 30));
-            x += w;
-        }
-        bannerArea = juce::Rectangle<int>(r.getX(), r.getY() + headerH, r.getWidth(), 24);
-        std::vector<Group *> gs; for (auto &g : groups) gs.push_back(g.get());
-        flowLayout(gs, r.withTrimmedTop(headerH + 30));
-    }
-    void paint(juce::Graphics &g) override {
-        g.fillAll(theme::bg);
-        if (ui.step >= 0) drawHint(g, bannerArea, "P-LOCK: step " + juce::String(ui.step + 1) + " of track " + juce::String(ui.track + 1) + " - turning a knob locks it on that step.  Esc or DONE (SEQ page) to leave.", theme::lock, 12.5f);
-        else if (ui.proc.extras[ui.track].machine == PLAITS && (plaitsModel(ui.proc.getParam(ui.track, 0)) >= 19 || (plaitsModel(ui.proc.getParam(ui.track, 0)) >= 2 && plaitsModel(ui.proc.getParam(ui.track, 0)) <= 4) || plaitsModel(ui.proc.getParam(ui.track, 0)) == 7))
-            drawHint(g, bannerArea, "This Plaits model makes its own envelope: Decay / Colour / Mode have no effect.");
-        else drawHint(g, bannerArea, "Knobs: drag up/down, Shift for fine, double-click to reset. The thin outer arc shows LFO / mod matrix movement.");
-    }
-    void tick() override {
-        if (signature() != sig) { rebuild(); if (auto *p = getParentComponent()) p->resized(); }
-        repaint();
-        for (auto &c : header) c->repaint();
-        for (auto &gp : groups) for (auto &it : gp->items) it->repaint();
-    }
-private:
-    juce::String sig;
-    std::vector<std::unique_ptr<juce::Component>> header;
-    std::vector<std::unique_ptr<Group>> groups;
-    int headerH = 50;
-    juce::Rectangle<int> bannerArea;
-};
-
-// ======================================================================== MOD / ARP
-void destPicker(UiState &ui, int cur, juce::PopupMenu &m, std::function<void(int)> pick) {
-    m.addItem("- none -", true, cur < 0, [pick] { pick(-1); });
-    auto add = [&](juce::PopupMenu &sub, int i) { auto n = ui.proc.paramName(ui.track, i); if (n.isNotEmpty()) sub.addItem(n, true, cur == i, [pick, i] { pick(i); }); };
-    juce::PopupMenu snd, mix, ins;
-    for (int i = 0; i < 12; ++i) add(snd, i);
-    for (int i = 24; i < 40; ++i) add(snd, i);
-    for (int i = 12; i < 16; ++i) add(mix, i);
-    for (int i = 16; i < 24; ++i) add(ins, i);
-    for (int i = 40; i < 48; ++i) add(ins, i);
-    m.addSubMenu("Sound", snd); m.addSubMenu("Mix", mix); m.addSubMenu("Inserts", ins, ins.getNumItems() > 0);
-}
-
-class ModPage : public Page {
-public:
-    explicit ModPage(UiState &u) : Page(u) { rebuild(); }
-    void rebuild() {
-        sig = ui.track; items.clear(); groups.clear();
-        auto src = std::make_unique<Group>(); src->title = "Mod sources (per track)"; src->accent = theme::track(ui.track);
-        for (int i = 48; i < 52; ++i) src->add(trackKnob(ui, i));
-        addAndMakeVisible(*src); groups.push_back(std::move(src));
-        for (int k = 0; k < kModSlots; ++k) {
-            auto s = std::make_unique<Choice>();
-            s->text = [this, k] { return modSources()[(size_t)juce::jlimit(0, MS_COUNT - 1, ui.eng().tracks[ui.track].modSrc[k])]; };
-            s->build = [this, k](juce::PopupMenu &m) {
-                for (int i = 0; i < (int)modSources().size(); ++i) m.addItem(modSources()[(size_t)i], true, ui.eng().tracks[ui.track].modSrc[k] == i, [this, k, i] { ui.eng().tracks[ui.track].modSrc[k] = i; });
-            };
-            auto d = std::make_unique<Choice>();
-            d->text = [this, k] { int dst = ui.eng().tracks[ui.track].modDst[k]; if (dst < 0) return juce::String("- none -"); auto n = ui.proc.paramName(ui.track, dst); return n.isEmpty() ? juce::String("(unused)") : n; };
-            d->build = [this, k](juce::PopupMenu &m) {
-                destPicker(ui, ui.eng().tracks[ui.track].modDst[k], m, [this, k](int i) { auto &tr = ui.eng().tracks[ui.track]; int s = tr.modSrc[k]; tr.modSrc[k] = 0; tr.modDst[k] = i; tr.modSrc[k] = s; });
-            };
-            auto a = trackKnob(ui, TP_MOD_AMT0 + k);
-            a->name = [k] { return "Amount " + juce::String(k + 1); };
-            addAndMakeVisible(*s); addAndMakeVisible(*d); addAndMakeVisible(*a);
-            items.push_back(std::move(s)); items.push_back(std::move(d)); items.push_back(std::move(a));
-        }
-        // ---- arp
-        auto &cfg = ui.eng().tracks[ui.track].arpCfg;
-        arpItems.clear();
-        auto on = std::make_unique<Btn>(); on->text = [] { return juce::String("ARP ON"); }; on->isOn = [&cfg] { return cfg.on.load() != 0; };
-        on->onClick = [&cfg] { cfg.on.store(cfg.on.load() ? 0 : 1); }; on->colour = theme::green;
-        on->setTooltip("Steps (and live MIDI notes) feed the arpeggiator. A step's chord or held notes are its notes.");
-        auto mode = std::make_unique<Choice>(); mode->label = "Mode";
-        mode->text = [&cfg] { return arpModes()[(size_t)juce::jlimit(0, arp::MODE_COUNT - 1, cfg.mode.load())]; };
-        mode->build = [&cfg](juce::PopupMenu &m) { for (int i = 0; i < arp::MODE_COUNT; ++i) m.addItem(arpModes()[(size_t)i], true, cfg.mode.load() == i, [&cfg, i] { cfg.mode.store(i); }); };
-        auto rate = std::make_unique<Choice>(); rate->label = "Rate";
-        rate->text = [&cfg] { return arpRates()[(size_t)juce::jlimit(0, arp::kRateCount - 1, cfg.rate.load())]; };
-        rate->build = [&cfg](juce::PopupMenu &m) { for (int i = 0; i < arp::kRateCount && i < (int)arpRates().size(); ++i) m.addItem(arpRates()[(size_t)i], true, cfg.rate.load() == i, [&cfg, i] { cfg.rate.store(i); }); };
-        auto num = [&](juce::String l, std::atomic<int> &a, int lo, int hi, int def, std::function<juce::String(int)> f) {
-            auto b = std::make_unique<NumBox>(); b->label = l; b->lo = lo; b->hi = hi; b->def = def; b->fmt = f;
-            std::atomic<int> *p = &a; b->get = [p] { return p->load(); }; b->set = [p](int v) { p->store(v); };
-            return b;
-        };
-        auto hold = std::make_unique<Btn>(); hold->text = [] { return juce::String("HOLD"); }; hold->isOn = [&cfg] { return cfg.hold.load() != 0; };
-        hold->onClick = [&cfg] { cfg.hold.store(cfg.hold.load() ? 0 : 1); }; hold->colour = theme::lock;
-        hold->setTooltip("Keep arpeggiating until the next step / new notes.");
-        arpItems.push_back(std::move(on)); arpItems.push_back(std::move(mode)); arpItems.push_back(std::move(rate));
-        arpItems.push_back(num("Octaves", cfg.oct, 1, 4, 1, nullptr));
-        arpItems.push_back(num("Gate", cfg.gate, 5, 100, 50, [](int v) { return juce::String(v) + "%"; }));
-        arpItems.push_back(num("Ramp", cfg.ramp, 0, 100, 50, [](int v) { return juce::String(v) + "%"; }));
-        arpItems.push_back(num("Repeats", cfg.reps, 1, 8, 1, nullptr));
-        arpItems.push_back(std::move(hold));
-        for (auto &c : arpItems) addAndMakeVisible(*c);
-        resized();
-    }
-    int contentHeight(int) override { return 130 + 30 + kModSlots * 76 / 2 + 220; }
-    void resized() override {
-        auto r = getLocalBounds().reduced(8, 6);
-        if (!groups.empty()) groups[0]->setBounds(r.removeFromTop(108).withWidth(4 * 64 + 12));
-        r.removeFromTop(10);
-        matrixArea = r.removeFromTop(30 + (kModSlots / 2) * 80);
-        auto mr = matrixArea.withTrimmedTop(26);
-        const int colW = juce::jmin(520, mr.getWidth() / 2);
-        for (int k = 0; k < kModSlots; ++k) {
-            auto cell = juce::Rectangle<int>(mr.getX() + (k % 2) * colW, mr.getY() + (k / 2) * 80, colW - 12, 78);
-            auto c = cell.reduced(6, 0);
-            c.removeFromLeft(24);
-            items[(size_t)k * 3]->setBounds(c.removeFromLeft(130).withSizeKeepingCentre(130, 30)); c.removeFromLeft(6);
-            items[(size_t)k * 3 + 2]->setBounds(c.removeFromRight(64));
-            items[(size_t)k * 3 + 1]->setBounds(c.withSizeKeepingCentre(c.getWidth() - 6, 30));
-        }
-        r.removeFromTop(14);
-        arpArea = r.removeFromTop(90);
-        auto ar = arpArea.reduced(8, 0).withTrimmedTop(26);
-        const int ws[] = {84, 120, 110, 70, 70, 70, 70, 70};
-        for (size_t i = 0; i < arpItems.size(); ++i) {
-            auto b = ar.removeFromLeft(ws[i]).reduced(3, 0);
-            const bool boxed = dynamic_cast<Btn *>(arpItems[i].get()) == nullptr;
-            arpItems[i]->setBounds(boxed ? b.withHeight(46) : b.withTrimmedTop(14).withHeight(32));
-        }
-    }
-    void paint(juce::Graphics &g) override {
-        g.fillAll(theme::bg);
-        g.setColour(theme::panel); g.fillRoundedRectangle(matrixArea.toFloat(), 6.f); g.fillRoundedRectangle(arpArea.toFloat(), 6.f);
-        g.setColour(theme::track(ui.track)); g.setFont(theme::font(12.f, true));
-        g.drawText("MOD MATRIX - TRACK " + juce::String(ui.track + 1) + "  (amounts are p-lockable and can be LFO'd)", matrixArea.reduced(9, 4).withHeight(18), juce::Justification::centredLeft);
-        g.drawText("ARPEGGIATOR", arpArea.reduced(9, 4).withHeight(18), juce::Justification::centredLeft);
-        const int colW = juce::jmin(520, (matrixArea.getWidth() - 0) / 2);
-        g.setColour(theme::sub); g.setFont(theme::font(12.f, true));
-        for (int k = 0; k < kModSlots; ++k) g.drawText(juce::String(k + 1), matrixArea.getX() + (k % 2) * colW + 6, matrixArea.getY() + 26 + (k / 2) * 80, 20, 78, juce::Justification::centred);
-    }
-    void tick() override {
-        if (sig != ui.track) rebuild();
-        repaint();
-        for (auto &c : items) c->repaint();
-        for (auto &c : arpItems) c->repaint();
-        for (auto &gp : groups) for (auto &it : gp->items) it->repaint();
-    }
-private:
-    int sig = -1;
-    std::vector<std::unique_ptr<juce::Component>> items, arpItems;
-    std::vector<std::unique_ptr<Group>> groups;
-    juce::Rectangle<int> matrixArea, arpArea;
-};
-
-// ======================================================================== SAMPLE
+// ======================================================================== SAMPLE (shared)
 class Wave : public juce::Component, public juce::SettableTooltipClient {
 public:
     explicit Wave(UiState &u) : ui(u) {}
@@ -707,23 +475,382 @@ private:
     int held = -1;
 };
 
+
+TinyStudioEditor *editorOf(juce::Component *c) { return c ? c->findParentComponentOfClass<TinyStudioEditor>() : nullptr; }
+
+void chooseSample(UiState &ui, juce::Component *ctx, std::unique_ptr<juce::FileChooser> &holder) {
+    juce::File start = ui.proc.extras[ui.track].samplePath.isNotEmpty() ? juce::File(ui.proc.extras[ui.track].samplePath).getParentDirectory() : juce::File();
+    holder = std::make_unique<juce::FileChooser>("Load sample", start, "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+    juce::Component::SafePointer<juce::Component> safe(ctx);
+    UiState *u = &ui;
+    holder->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [u, safe](const juce::FileChooser &fc) {
+        auto f = fc.getResult(); if (!f.existsAsFile()) return;
+        if (!usesSample(u->machine())) u->proc.setMachine(u->track, 9);
+        if (!u->proc.loadSample(u->track, f))
+            if (auto *ed = editorOf(safe.getComponent())) ed->showMessage("Sample", "Couldn't read " + f.getFileName());
+    });
+}
+
+void browseSample(UiState &ui, juce::Component *ctx, std::unique_ptr<juce::FileChooser> &holder, int dir) {
+    if (ui.proc.extras[ui.track].samplePath.isEmpty()) { chooseSample(ui, ctx, holder); return; }
+    if (!ui.proc.browseSample(ui.track, dir))
+        if (auto *ed = editorOf(ctx)) ed->showMessage("Sample", "No other audio files found next to " + juce::File(ui.proc.extras[ui.track].samplePath).getFileName());
+}
+
+/** "name  (3 / 42 in folder)" for the info lines */
+struct SampleInfo {
+    juce::String forPath; juce::Array<juce::File> siblings;
+    juce::String describe(UiState &ui) {
+        auto &x = ui.proc.extras[ui.track];
+        if (x.samplePath.isEmpty()) return "no sample";
+        juce::String s = juce::File(x.samplePath).getFileName();
+        if (!x.preview) return "missing: " + s;
+        s << "  (" << juce::String(x.preview->getNumSamples() / x.previewRate, 2) << " s";
+        if (ui.machine() == 9) s << ", " << (int)x.slices.size() << " slices";
+        s << ")";
+        if (x.samplePath != forPath) { forPath = x.samplePath; siblings = ui.proc.sampleSiblings(ui.track); }
+        const int i = siblings.indexOf(juce::File(x.samplePath));
+        if (i >= 0) s << "   " << (i + 1) << " / " << siblings.size() << " in " << juce::File(x.samplePath).getParentDirectory().getFileName();
+        return s;
+    }
+};
+
+std::unique_ptr<Btn> auditionBtn(UiState &ui) {
+    auto b = std::make_unique<Btn>();
+    UiState *u = &ui;
+    b->text = [] { return juce::String("AUDITION"); };
+    b->isOn = [u] { return u->proc.auditionOnBrowse; };
+    b->onClick = [u] { u->proc.auditionOnBrowse = !u->proc.auditionOnBrowse; };
+    b->colour = theme::green; b->fontSize = 11.f;
+    b->setTooltip("Play each sample as you step through them with < and > (slicer: slice 1; only while stopped).");
+    return b;
+}
+
+/** compact sample panel for the SOUND page: waveform + load / browse / quick slicing */
+class SampleBlock : public juce::Component {
+public:
+    explicit SampleBlock(UiState &u) : ui(u), wave(u) {
+        addAndMakeVisible(wave);
+        wave.setTooltip("Click to audition (slicer: the slice under the mouse).  Shift-click: add a slice.  Right-click a marker: remove it.  More on the SAMPLE tab.");
+        add(btn("LOAD", [this] { chooseSample(ui, this, chooser); }, "Load a sample into this track."));
+        add(btn("<", [this] { browseSample(ui, this, chooser, -1); }, "Previous sample in the same folder."))->fontSize = 16.f;
+        add(btn(">", [this] { browseSample(ui, this, chooser, 1); }, "Next sample in the same folder."))->fontSize = 16.f;
+        add(auditionBtn(ui));
+        if (ui.machine() == 9) {
+            auto n = std::make_unique<NumBox>();
+            n->lo = 1; n->hi = 64; n->def = 16; n->pixelsPerStep = 5;
+            n->get = [this] { return even; }; n->set = [this](int v) { even = v; };
+            n->fmt = [](int v) { return juce::String(v) + " sl"; };
+            n->setTooltip("Number of slices for EVEN.");
+            add(std::move(n));
+            add(btn("EVEN", [this] { ui.proc.sliceEven(ui.track, even); }, "Cut the sample into equal slices."));
+            add(btn("DETECT", [this] { ui.proc.sliceTransients(ui.track, ui.proc.extras[ui.track].sliceSens); }, "Slice at the hits (sensitivity is on the SAMPLE tab)."));
+        }
+        add(btn("SAMPLE TAB", [this] { if (auto *ed = editorOf(this)) ed->showPage(2); }, "Deeper editing: slice markers, sensitivity, slices to steps, shuffle."));
+    }
+    static int preferredHeight() { return 30 + 36 + 120 + 10; }
+    template <typename T> T *add(std::unique_ptr<T> c) { auto *p = c.get(); addAndMakeVisible(*p); items.push_back(std::move(c)); return p; }
+    void paint(juce::Graphics &g) override {
+        g.setColour(theme::panel); g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.f);
+        g.setColour(theme::track(ui.track)); g.setFont(theme::font(12.f, true));
+        g.drawText("SAMPLE", 9, 4, 70, 18, juce::Justification::centredLeft);
+        g.setColour(theme::text); g.setFont(theme::font(12.5f));
+        g.drawText(info.describe(ui), 80, 4, getWidth() - 90, 18, juce::Justification::centredLeft);
+    }
+    void resized() override {
+        auto r = getLocalBounds().reduced(8, 4);
+        r.removeFromTop(24);
+        auto row = r.removeFromTop(32);
+        for (auto &c : items) {
+            const auto *b = dynamic_cast<Btn *>(c.get());
+            int w = !b ? 62 : (b->text && b->text().length() <= 1 ? 34 : (b->text && b->text() == "SAMPLE TAB" ? 96 : 78));
+            if (b && b->text && b->text() == "SAMPLE TAB") { c->setBounds(row.removeFromRight(w).reduced(2, 0)); continue; }
+            c->setBounds(row.removeFromLeft(w).reduced(2, 0));
+            if (b && b->text && b->text() == "AUDITION") row.removeFromLeft(14);
+        }
+        r.removeFromTop(6);
+        wave.setBounds(r);
+    }
+    void tick() { repaint(); wave.repaint(); for (auto &c : items) c->repaint(); }
+private:
+    UiState &ui;
+    Wave wave;
+    std::vector<std::unique_ptr<juce::Component>> items;
+    std::unique_ptr<juce::FileChooser> chooser;
+    SampleInfo info;
+    int even = 16;
+};
+
+// ======================================================================== SOUND
+void enginePicker(UiState &ui, juce::PopupMenu &m, std::function<void()> after) {
+    for (auto &grp : machineGroups()) {
+        juce::PopupMenu sub;
+        for (int id : grp.second) sub.addItem(machines()[(size_t)id].name, true, ui.machine() == id, [&ui, id, after] { ui.proc.setMachine(ui.track, id); if (after) after(); });
+        m.addSubMenu(grp.first, sub);
+    }
+}
+
+void insertPicker(int cur, juce::PopupMenu &m, std::function<void(int)> pick) {
+    m.addItem("Off", true, cur == 0, [pick] { pick(0); });
+    for (auto &grp : insertGroups()) {
+        juce::PopupMenu sub;
+        for (int id : grp.second) sub.addItem(inserts()[(size_t)id].name, true, cur == id, [pick, id] { pick(id); });
+        m.addSubMenu(grp.first, sub);
+    }
+}
+
+class SoundPage : public Page {
+public:
+    explicit SoundPage(UiState &u) : Page(u) { rebuild(); }
+    juce::String signature() {
+        auto &x = ui.proc.extras[ui.track];
+        return juce::String(ui.track) + "/" + juce::String(x.machine) + "/" + juce::String(x.insType[0]) + "/" + juce::String(x.insType[1]);
+    }
+    void rebuild() {
+        sig = signature();
+        groups.clear(); header.clear(); sample.reset();
+        const int m = ui.machine();
+        auto eng = std::make_unique<Choice>();
+        eng->label = "Engine (track " + juce::String(ui.track + 1) + ")";
+        eng->text = [this] { return machines()[(size_t)ui.machine()].name; };
+        eng->build = [this](juce::PopupMenu &menu) { enginePicker(ui, menu, nullptr); };
+        eng->colour = theme::track(ui.track);
+        addHeader(std::move(eng), 170);
+        if (isPatchEngine(m)) {
+            for (int k = 0; k < 8; ++k) {
+                auto b = std::make_unique<Btn>();
+                b->text = [this, k] { return patchNames(ui.machine())[(size_t)k]; };
+                b->isOn = [this, k] {
+                    float v = ui.proc.getParam(ui.track, 0);
+                    if (auto *s = ui.editStep()) if (s->lock[0] >= 0) v = s->lock[0];
+                    return sergePatch(v) == k;
+                };
+                b->colour = theme::track(ui.track); b->fontSize = 11.5f;
+                b->onClick = [this, k] {
+                    if (auto *s = ui.editStep()) {   // in p-lock mode a patch locks only that step's wiring
+                        s->lock[0] = (k + .5f) / 8.f;
+                        for (auto &kv : presets(ui.machine())[(size_t)k]) s->lock[kv.first] = kv.second;
+                    } else ui.proc.applyPatch(ui.track, k);
+                };
+                b->setTooltip("Load this patch (sets every knob to its starting value). With a step selected, it p-locks the patch on that step.");
+                addHeader(std::move(b), 82);
+            }
+        }
+        if (m == PLAITS) {
+            auto c = std::make_unique<Choice>();
+            c->label = "Model (p-lockable)";
+            c->text = [this] { float v = ui.proc.getParam(ui.track, 0); if (auto *s = ui.editStep()) if (s->lock[0] >= 0) v = s->lock[0]; return plaitsModels()[(size_t)plaitsModel(v)][0]; };
+            c->build = [this](juce::PopupMenu &menu) {
+                for (int k = 0; k < 24; ++k) menu.addItem(juce::String(k + 1) + "  " + plaitsModels()[(size_t)k][0], [this, k] {
+                    const float v = (k + .5f) / 24.f;
+                    if (auto *s = ui.editStep()) s->lock[0] = v; else ui.proc.setParam(ui.track, 0, v);
+                });
+            };
+            addHeader(std::move(c), 170);
+        }
+        for (int s = 0; s < 2; ++s) {
+            auto c = std::make_unique<Choice>();
+            c->label = s == 0 ? "Insert A" : "Insert B";
+            c->text = [this, s] { return inserts()[(size_t)ui.proc.extras[ui.track].insType[s]].name; };
+            c->build = [this, s](juce::PopupMenu &menu) { insertPicker(ui.proc.extras[ui.track].insType[s], menu, [this, s](int id) { ui.proc.setInsert(ui.track, s, id); }); };
+            c->colour = theme::orange;
+            addHeader(std::move(c), 130);
+        }
+        if (usesSample(m)) { sample = std::make_unique<SampleBlock>(ui); addAndMakeVisible(*sample); }
+        for (auto &sec : sections(m)) {
+            auto g = std::make_unique<Group>(); g->title = sec.first; g->accent = theme::track(ui.track);
+            for (int i : sec.second) g->add(trackKnob(ui, i));
+            addGroup(std::move(g));
+        }
+        {
+            auto g = std::make_unique<Group>(); g->title = "Track"; g->accent = theme::sub;
+            for (int i = 12; i < 16; ++i) g->add(trackKnob(ui, i));
+            addGroup(std::move(g));
+        }
+        for (int s = 0; s < 2; ++s) {
+            const int ty = ui.proc.extras[ui.track].insType[s];
+            if (ty <= 0) continue;
+            auto g = std::make_unique<Group>(); g->title = juce::String(s == 0 ? "Insert A: " : "Insert B: ") + inserts()[(size_t)ty].name; g->accent = theme::orange;
+            for (int c = 0; c < (int)inserts()[(size_t)ty].params.size(); ++c) { auto k = trackKnob(ui, insIndex(s, c)); k->colour = theme::orange; g->add(std::move(k)); }
+            auto mix = trackKnob(ui, insIndex(s, 6)); mix->colour = theme::orange; g->add(std::move(mix));
+            addGroup(std::move(g));
+        }
+        resized();
+    }
+    void addHeader(std::unique_ptr<juce::Component> c, int w) { addAndMakeVisible(*c); c->getProperties().set("w", w); header.push_back(std::move(c)); }
+    void addGroup(std::unique_ptr<Group> g) { addAndMakeVisible(*g); groups.push_back(std::move(g)); }
+    int contentHeight(int w) override {
+        std::vector<Group *> gs; for (auto &g : groups) gs.push_back(g.get());
+        juce::Component dummy;   // measure without moving
+        int x = 8, y = 0, rowH = 0; const int maxW = w - 16;
+        for (auto *g : gs) { int gw = juce::jmin(g->preferredWidth(maxW), maxW); if (x > 8 && x + gw > maxW + 8) { x = 8; y += rowH + 8; rowH = 0; } rowH = juce::jmax(rowH, g->preferredHeight(gw)); x += gw + 8; }
+        return headerH + 30 + (sample ? SampleBlock::preferredHeight() + 8 : 0) + y + rowH + 20;
+    }
+    void resized() override {
+        auto r = getLocalBounds().reduced(8, 6);
+        // header wraps if needed
+        int x = r.getX(), y = r.getY(); headerH = 50;
+        for (auto &c : header) {
+            int w = (int)c->getProperties()["w"];
+            if (x + w > r.getRight()) { x = r.getX(); y += 50; headerH += 50; }
+            const bool boxed = dynamic_cast<Choice *>(c.get()) != nullptr;
+            c->setBounds(boxed ? juce::Rectangle<int>(x, y, w - 6, 44) : juce::Rectangle<int>(x, y + 14, w - 6, 30));
+            x += w;
+        }
+        bannerArea = juce::Rectangle<int>(r.getX(), r.getY() + headerH, r.getWidth(), 24);
+        r.removeFromTop(headerH + 30);
+        if (sample) { sample->setBounds(r.removeFromTop(SampleBlock::preferredHeight())); r.removeFromTop(8); }
+        std::vector<Group *> gs; for (auto &g : groups) gs.push_back(g.get());
+        flowLayout(gs, r);
+    }
+    void paint(juce::Graphics &g) override {
+        g.fillAll(theme::bg);
+        if (ui.step >= 0) drawHint(g, bannerArea, "P-LOCK: step " + juce::String(ui.step + 1) + " of track " + juce::String(ui.track + 1) + " - turning a knob locks it on that step.  Esc or DONE (SEQ page) to leave.", theme::lock, 12.5f);
+        else if (ui.proc.extras[ui.track].machine == PLAITS && (plaitsModel(ui.proc.getParam(ui.track, 0)) >= 19 || (plaitsModel(ui.proc.getParam(ui.track, 0)) >= 2 && plaitsModel(ui.proc.getParam(ui.track, 0)) <= 4) || plaitsModel(ui.proc.getParam(ui.track, 0)) == 7))
+            drawHint(g, bannerArea, "This Plaits model makes its own envelope: Decay / Colour / Mode have no effect.");
+        else drawHint(g, bannerArea, "Knobs: drag up/down, Shift for fine, double-click to reset. The thin outer arc shows LFO / mod matrix movement.");
+    }
+    void tick() override {
+        if (signature() != sig) { rebuild(); if (auto *p = getParentComponent()) p->resized(); }
+        repaint();
+        for (auto &c : header) c->repaint();
+        for (auto &gp : groups) for (auto &it : gp->items) it->repaint();
+        if (sample) sample->tick();
+    }
+private:
+    std::unique_ptr<SampleBlock> sample;
+    juce::String sig;
+    std::vector<std::unique_ptr<juce::Component>> header;
+    std::vector<std::unique_ptr<Group>> groups;
+    int headerH = 50;
+    juce::Rectangle<int> bannerArea;
+};
+
+// ======================================================================== MOD / ARP
+void destPicker(UiState &ui, int cur, juce::PopupMenu &m, std::function<void(int)> pick) {
+    m.addItem("- none -", true, cur < 0, [pick] { pick(-1); });
+    auto add = [&](juce::PopupMenu &sub, int i) { auto n = ui.proc.paramName(ui.track, i); if (n.isNotEmpty()) sub.addItem(n, true, cur == i, [pick, i] { pick(i); }); };
+    juce::PopupMenu snd, mix, ins;
+    for (int i = 0; i < 12; ++i) add(snd, i);
+    for (int i = 24; i < 40; ++i) add(snd, i);
+    for (int i = 12; i < 16; ++i) add(mix, i);
+    for (int i = 16; i < 24; ++i) add(ins, i);
+    for (int i = 40; i < 48; ++i) add(ins, i);
+    m.addSubMenu("Sound", snd); m.addSubMenu("Mix", mix); m.addSubMenu("Inserts", ins, ins.getNumItems() > 0);
+}
+
+class ModPage : public Page {
+public:
+    explicit ModPage(UiState &u) : Page(u) { rebuild(); }
+    void rebuild() {
+        sig = ui.track; items.clear(); groups.clear();
+        auto src = std::make_unique<Group>(); src->title = "Mod sources (per track)"; src->accent = theme::track(ui.track);
+        for (int i = 48; i < 52; ++i) src->add(trackKnob(ui, i));
+        addAndMakeVisible(*src); groups.push_back(std::move(src));
+        for (int k = 0; k < kModSlots; ++k) {
+            auto s = std::make_unique<Choice>();
+            s->text = [this, k] { return modSources()[(size_t)juce::jlimit(0, MS_COUNT - 1, ui.eng().tracks[ui.track].modSrc[k])]; };
+            s->build = [this, k](juce::PopupMenu &m) {
+                for (int i = 0; i < (int)modSources().size(); ++i) m.addItem(modSources()[(size_t)i], true, ui.eng().tracks[ui.track].modSrc[k] == i, [this, k, i] { ui.eng().tracks[ui.track].modSrc[k] = i; });
+            };
+            auto d = std::make_unique<Choice>();
+            d->text = [this, k] { int dst = ui.eng().tracks[ui.track].modDst[k]; if (dst < 0) return juce::String("- none -"); auto n = ui.proc.paramName(ui.track, dst); return n.isEmpty() ? juce::String("(unused)") : n; };
+            d->build = [this, k](juce::PopupMenu &m) {
+                destPicker(ui, ui.eng().tracks[ui.track].modDst[k], m, [this, k](int i) { auto &tr = ui.eng().tracks[ui.track]; int s = tr.modSrc[k]; tr.modSrc[k] = 0; tr.modDst[k] = i; tr.modSrc[k] = s; });
+            };
+            auto a = trackKnob(ui, TP_MOD_AMT0 + k);
+            a->name = [k] { return "Amount " + juce::String(k + 1); };
+            addAndMakeVisible(*s); addAndMakeVisible(*d); addAndMakeVisible(*a);
+            items.push_back(std::move(s)); items.push_back(std::move(d)); items.push_back(std::move(a));
+        }
+        // ---- arp
+        auto &cfg = ui.eng().tracks[ui.track].arpCfg;
+        arpItems.clear();
+        auto on = std::make_unique<Btn>(); on->text = [] { return juce::String("ARP ON"); }; on->isOn = [&cfg] { return cfg.on.load() != 0; };
+        on->onClick = [&cfg] { cfg.on.store(cfg.on.load() ? 0 : 1); }; on->colour = theme::green;
+        on->setTooltip("Steps (and live MIDI notes) feed the arpeggiator. A step's chord or held notes are its notes.");
+        auto mode = std::make_unique<Choice>(); mode->label = "Mode";
+        mode->text = [&cfg] { return arpModes()[(size_t)juce::jlimit(0, arp::MODE_COUNT - 1, cfg.mode.load())]; };
+        mode->build = [&cfg](juce::PopupMenu &m) { for (int i = 0; i < arp::MODE_COUNT; ++i) m.addItem(arpModes()[(size_t)i], true, cfg.mode.load() == i, [&cfg, i] { cfg.mode.store(i); }); };
+        auto rate = std::make_unique<Choice>(); rate->label = "Rate";
+        rate->text = [&cfg] { return arpRates()[(size_t)juce::jlimit(0, arp::kRateCount - 1, cfg.rate.load())]; };
+        rate->build = [&cfg](juce::PopupMenu &m) { for (int i = 0; i < arp::kRateCount && i < (int)arpRates().size(); ++i) m.addItem(arpRates()[(size_t)i], true, cfg.rate.load() == i, [&cfg, i] { cfg.rate.store(i); }); };
+        auto num = [&](juce::String l, std::atomic<int> &a, int lo, int hi, int def, std::function<juce::String(int)> f) {
+            auto b = std::make_unique<NumBox>(); b->label = l; b->lo = lo; b->hi = hi; b->def = def; b->fmt = f;
+            std::atomic<int> *p = &a; b->get = [p] { return p->load(); }; b->set = [p](int v) { p->store(v); };
+            return b;
+        };
+        auto hold = std::make_unique<Btn>(); hold->text = [] { return juce::String("HOLD"); }; hold->isOn = [&cfg] { return cfg.hold.load() != 0; };
+        hold->onClick = [&cfg] { cfg.hold.store(cfg.hold.load() ? 0 : 1); }; hold->colour = theme::lock;
+        hold->setTooltip("Keep arpeggiating until the next step / new notes.");
+        arpItems.push_back(std::move(on)); arpItems.push_back(std::move(mode)); arpItems.push_back(std::move(rate));
+        arpItems.push_back(num("Octaves", cfg.oct, 1, 4, 1, nullptr));
+        arpItems.push_back(num("Gate", cfg.gate, 5, 100, 50, [](int v) { return juce::String(v) + "%"; }));
+        arpItems.push_back(num("Ramp", cfg.ramp, 0, 100, 50, [](int v) { return juce::String(v) + "%"; }));
+        arpItems.push_back(num("Repeats", cfg.reps, 1, 8, 1, nullptr));
+        arpItems.push_back(std::move(hold));
+        for (auto &c : arpItems) addAndMakeVisible(*c);
+        resized();
+    }
+    int contentHeight(int) override { return 6 + 108 + 10 + 30 + (kModSlots / 2) * 80 + 14 + 90 + 14; }
+    void resized() override {
+        auto r = getLocalBounds().reduced(8, 6);
+        if (!groups.empty()) groups[0]->setBounds(r.removeFromTop(108).withWidth(4 * 64 + 12));
+        r.removeFromTop(10);
+        matrixArea = r.removeFromTop(30 + (kModSlots / 2) * 80);
+        auto mr = matrixArea.withTrimmedTop(26);
+        const int colW = juce::jmin(520, mr.getWidth() / 2);
+        for (int k = 0; k < kModSlots; ++k) {
+            auto cell = juce::Rectangle<int>(mr.getX() + (k % 2) * colW, mr.getY() + (k / 2) * 80, colW - 12, 78);
+            auto c = cell.reduced(6, 0);
+            c.removeFromLeft(24);
+            items[(size_t)k * 3]->setBounds(c.removeFromLeft(130).withSizeKeepingCentre(130, 30)); c.removeFromLeft(6);
+            items[(size_t)k * 3 + 2]->setBounds(c.removeFromRight(64));
+            items[(size_t)k * 3 + 1]->setBounds(c.withSizeKeepingCentre(c.getWidth() - 6, 30));
+        }
+        r.removeFromTop(14);
+        arpArea = r.removeFromTop(90);
+        auto ar = arpArea.reduced(8, 0).withTrimmedTop(26);
+        const int ws[] = {84, 120, 110, 70, 70, 70, 70, 70};
+        for (size_t i = 0; i < arpItems.size(); ++i) {
+            auto b = ar.removeFromLeft(ws[i]).reduced(3, 0);
+            const bool boxed = dynamic_cast<Btn *>(arpItems[i].get()) == nullptr;
+            arpItems[i]->setBounds(boxed ? b.withHeight(46) : b.withTrimmedTop(14).withHeight(32));
+        }
+    }
+    void paint(juce::Graphics &g) override {
+        g.fillAll(theme::bg);
+        g.setColour(theme::panel); g.fillRoundedRectangle(matrixArea.toFloat(), 6.f); g.fillRoundedRectangle(arpArea.toFloat(), 6.f);
+        g.setColour(theme::track(ui.track)); g.setFont(theme::font(12.f, true));
+        g.drawText("MOD MATRIX - TRACK " + juce::String(ui.track + 1) + "  (amounts are p-lockable and can be LFO'd)", matrixArea.reduced(9, 4).withHeight(18), juce::Justification::centredLeft);
+        g.drawText("ARPEGGIATOR", arpArea.reduced(9, 4).withHeight(18), juce::Justification::centredLeft);
+        const int colW = juce::jmin(520, (matrixArea.getWidth() - 0) / 2);
+        g.setColour(theme::sub); g.setFont(theme::font(12.f, true));
+        for (int k = 0; k < kModSlots; ++k) g.drawText(juce::String(k + 1), matrixArea.getX() + (k % 2) * colW + 6, matrixArea.getY() + 26 + (k / 2) * 80, 20, 78, juce::Justification::centred);
+    }
+    void tick() override {
+        if (sig != ui.track) rebuild();
+        repaint();
+        for (auto &c : items) c->repaint();
+        for (auto &c : arpItems) c->repaint();
+        for (auto &gp : groups) for (auto &it : gp->items) it->repaint();
+    }
+private:
+    int sig = -1;
+    std::vector<std::unique_ptr<juce::Component>> items, arpItems;
+    std::vector<std::unique_ptr<Group>> groups;
+    juce::Rectangle<int> matrixArea, arpArea;
+};
+
 class SamplePage : public Page {
 public:
     explicit SamplePage(UiState &u) : Page(u), wave(u) {
         addAndMakeVisible(wave);
         wave.setTooltip("Click to audition (slicer: the slice under the mouse).  Shift-click: add a slice.  Right-click a marker: remove it.");
-        add(btn("LOAD SAMPLE", [this] { choose(); }, "Load a WAV / AIFF / FLAC / MP3 / OGG file into this track."));
-        add(btn("<", [this] { browse(-1); }, "Previous sample in the same folder."))->fontSize = 16.f;
-        add(btn(">", [this] { browse(1); }, "Next sample in the same folder."))->fontSize = 16.f;
-        {
-            auto b = std::make_unique<Btn>();
-            b->text = [] { return juce::String("AUDITION"); };
-            b->isOn = [this] { return ui.proc.auditionOnBrowse; };
-            b->onClick = [this] { ui.proc.auditionOnBrowse = !ui.proc.auditionOnBrowse; };
-            b->colour = theme::green; b->fontSize = 11.f;
-            b->setTooltip("Play each sample as you step through them with < and > (slicer: slice 1; only while stopped).");
-            add(std::move(b));
-        }
+        add(btn("LOAD SAMPLE", [this] { chooseSample(ui, this, chooser); }, "Load a WAV / AIFF / FLAC / MP3 / OGG file into this track."));
+        add(btn("<", [this] { browseSample(ui, this, chooser, -1); }, "Previous sample in the same folder."))->fontSize = 16.f;
+        add(btn(">", [this] { browseSample(ui, this, chooser, 1); }, "Next sample in the same folder."))->fontSize = 16.f;
+        add(auditionBtn(ui));
         add(btn("SLICER", [this] { ui.proc.setMachine(ui.track, 9); if (ui.proc.extras[ui.track].preview) ui.proc.sliceTransients(ui.track, ui.proc.extras[ui.track].sliceSens); }, "Switch this track to the slicer engine."));
         add(btn("SAMPLER", [this] { ui.proc.setMachine(ui.track, 20); }, "One-shot sampler: plays the whole sample, the step's note transposes (C4 = original)."));
         add(btn("GRANULAR", [this] { ui.proc.setMachine(ui.track, 11); }, "Granular engine."));
@@ -753,20 +880,6 @@ public:
         }, "Give every step that's on a random slice."));
     }
     template <typename T> T *add(std::unique_ptr<T> c) { auto *p = c.get(); addAndMakeVisible(*p); items.push_back(std::move(c)); return p; }
-    void browse(int dir) {
-        if (ui.proc.extras[ui.track].samplePath.isEmpty()) { choose(); return; }
-        if (!ui.proc.browseSample(ui.track, dir))
-            if (auto *ed = findParentComponentOfClass<TinyStudioEditor>()) ed->showMessage("Sample", "No other audio files found next to " + juce::File(ui.proc.extras[ui.track].samplePath).getFileName());
-    }
-    void choose() {
-        chooser = std::make_unique<juce::FileChooser>("Load sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser &fc) {
-            auto f = fc.getResult(); if (!f.existsAsFile()) return;
-            if (!usesSample(ui.machine())) ui.proc.setMachine(ui.track, 9);
-            if (!ui.proc.loadSample(ui.track, f))
-                if (auto *ed = findParentComponentOfClass<TinyStudioEditor>()) ed->showMessage("Sample", "Couldn't read " + f.getFileName());
-        });
-    }
     int contentHeight(int) override { return 560; }
     void resized() override {
         auto r = getLocalBounds().reduced(8, 6);
@@ -787,13 +900,7 @@ public:
         g.fillAll(theme::bg);
         auto &x = ui.proc.extras[ui.track];
         const int m = ui.machine();
-        juce::String s = "Track " + juce::String(ui.track + 1) + ": " + machines()[(size_t)m].name;
-        if (x.preview) {
-            s << "  -  " << juce::File(x.samplePath).getFileName() << "  (" << juce::String(x.preview->getNumSamples() / x.previewRate, 2) << " s, " << (int)x.slices.size() << " slices)";
-            if (x.samplePath != siblingsFor) { siblingsFor = x.samplePath; siblings = ui.proc.sampleSiblings(ui.track); }
-            const int i = siblings.indexOf(juce::File(x.samplePath));
-            if (i >= 0) s << "   " << (i + 1) << " / " << siblings.size() << " in " << juce::File(x.samplePath).getParentDirectory().getFileName();
-        }
+        juce::String s = "Track " + juce::String(ui.track + 1) + ": " + machines()[(size_t)m].name + "  -  " + info.describe(ui);
         drawHint(g, infoArea, s, theme::text, 13.f);
         juce::String h = m == 9 ? "Slicer: each step plays the slice in its Note field (S1, S2 ...). MIDI in: C4 = slice 1, C#4 = slice 2 ..."
                        : m == 20 ? "Sampler: Start and Length are on the SOUND page. The step's note transposes (C4 = original pitch)."
@@ -809,8 +916,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> infoArea, helpArea;
     int even = 16;
-    juce::String siblingsFor;
-    juce::Array<juce::File> siblings;
+    SampleInfo info;
 };
 
 // ======================================================================== MIX
@@ -915,44 +1021,9 @@ private:
 };
 
 // ======================================================================== FX
-class XYPad : public juce::Component, public juce::SettableTooltipClient {
-public:
-    explicit XYPad(UiState &u) : ui(u) { setTooltip("Performance filter: hold the mouse down to play it. Left half = low-pass, right half = high-pass, up = resonance."); }
-    void paint(juce::Graphics &g) override {
-        auto r = getLocalBounds().toFloat();
-        g.setColour(theme::well); g.fillRoundedRectangle(r, 6.f);
-        g.setColour(theme::panel3); g.drawVerticalLine(getWidth() / 2, 0.f, r.getHeight());
-        g.setColour(theme::sub); g.setFont(theme::font(11.f));
-        g.drawText("LP", 6, getHeight() - 18, 30, 14, juce::Justification::left); g.drawText("HP", getWidth() - 36, getHeight() - 18, 30, 14, juce::Justification::right);
-        const float x = ui.eng().fxX.load(), y = ui.eng().fxY.load();
-        const bool on = ui.eng().fxOn[FX_FILTER].load();
-        g.setColour(on ? theme::lock : theme::dim); g.fillEllipse(x * r.getWidth() - 9.f, (1.f - y) * r.getHeight() - 9.f, 18.f, 18.f);
-    }
-    void mouseDown(const juce::MouseEvent &e) override { ui.eng().fxOn[FX_FILTER].store(true); mouseDrag(e); }
-    void mouseDrag(const juce::MouseEvent &e) override {
-        ui.eng().fxX.store(juce::jlimit(0.f, 1.f, (float)e.x / getWidth())); ui.eng().fxY.store(juce::jlimit(0.f, 1.f, 1.f - (float)e.y / getHeight()));
-    }
-    void mouseUp(const juce::MouseEvent &) override { ui.eng().fxOn[FX_FILTER].store(false); }
-private:
-    UiState &ui;
-};
-
 class FxPage : public Page {
 public:
-    explicit FxPage(UiState &u) : Page(u), xy(u) {
-        addAndMakeVisible(xy);
-        for (auto &fx : fxLib()) {
-            if (fx.first == FX_FILTER) continue;
-            auto b = std::make_unique<Btn>();
-            const int id = fx.first;
-            b->text = [fx] { return fx.second.replace(" ", "\n"); };
-            b->colour = juce::Colour(fxColour(id)); b->fontSize = 11.f;
-            b->isOn = [this, id] { return ui.eng().fxOn[id].load(); };
-            b->onPress = [this, id](bool d) { if (!latched[id]) ui.eng().fxOn[id].store(d); };
-            b->onRightClick = [this, id] { latched[id] = !latched[id]; ui.eng().fxOn[id].store(latched[id]); };
-            b->setTooltip("Hold to play the effect on the main mix. Right-click to latch it on/off.");
-            addAndMakeVisible(*b); pads.push_back(std::move(b));
-        }
+    explicit FxPage(UiState &u) : Page(u) {
         rebuild();
     }
     void rebuild() {
@@ -980,7 +1051,7 @@ public:
         }
         resized();
     }
-    int contentHeight(int w) override { (void)w; return groupsBottom + 30 + 260; }
+    int contentHeight(int w) override { (void)w; return groupsBottom + 30; }
     void resized() override {
         auto r = getLocalBounds().reduced(8, 6);
         auto cr = r.removeFromTop(48);
@@ -989,34 +1060,20 @@ public:
         std::vector<Group *> gs; for (auto &g : groups) gs.push_back(g.get());
         const int h = flowLayout(gs, r);
         groupsBottom = r.getY() + h;
-        auto pr = juce::Rectangle<int>(r.getX(), groupsBottom + 30, r.getWidth(), 230);
-        padArea = pr.withTrimmedTop(-22);
-        xy.setBounds(pr.removeFromRight(260));
-        pr.removeFromRight(10);
-        const int cols = 12, pw = pr.getWidth() / cols, ph = 72;
-        for (size_t i = 0; i < pads.size(); ++i) pads[i]->setBounds(pr.getX() + (int)(i % cols) * pw, pr.getY() + (int)(i / cols) * (ph + 4), pw - 4, ph);
     }
-    void paint(juce::Graphics &g) override {
-        g.fillAll(theme::bg);
-        drawHint(g, padArea.withHeight(20), "PERFORMANCE FX (main mix) - hold a pad, right-click to latch", theme::sub, 12.f);
-    }
+    void paint(juce::Graphics &g) override { g.fillAll(theme::bg); }
     void tick() override {
         bool changed = false; for (int s = 0; s < 4; ++s) changed |= sig[s] != ui.proc.mfxType[s];
         if (changed) rebuild();
-        repaint(); xy.repaint();
-        for (auto &p : pads) p->repaint();
+        repaint();
         for (auto &c : choices) c->repaint();
         for (auto &gp : groups) for (auto &it : gp->items) it->repaint();
     }
 private:
-    XYPad xy;
-    std::vector<std::unique_ptr<Btn>> pads;
     std::vector<std::unique_ptr<Group>> groups;
     std::vector<std::unique_ptr<Choice>> choices;
     int sig[4] = {-1, -1, -1, -1};
-    bool latched[32] = {};
     int groupsBottom = 300;
-    juce::Rectangle<int> padArea;
 };
 
 // ======================================================================== LFO
@@ -1118,107 +1175,28 @@ private:
     int colW = 260;
 };
 
-// ======================================================================== SONG
-class SongPage : public Page {
+// ======================================================================== stacked pages (MOD + LFO)
+class StackPage : public Page {
 public:
-    explicit SongPage(UiState &u) : Page(u) {
-        add(std::make_unique<Btn>())->text = [] { return juce::String("SONG MODE"); };
-        auto *mode = (Btn *)items.back().get();
-        mode->isOn = [this] { return ui.eng().songMode.load(); }; mode->colour = theme::green;
-        mode->onClick = [this] { auto &e = ui.eng(); e.songMode.store(!e.songMode.load() && e.songLen.load() > 0); };
-        mode->setTooltip("Play the rows below in order instead of the selected pattern. With HOST SYNC, row 1 starts at Reaper's project start (bar 1).");
-        add(std::make_unique<Btn>())->text = [] { return juce::String("LOOP"); };
-        auto *loop = (Btn *)items.back().get();
-        loop->isOn = [this] { return ui.eng().songLoop.load(); }; loop->colour = theme::lock;
-        loop->onClick = [this] { auto &e = ui.eng(); e.songLoop.store(!e.songLoop.load()); };
-        loop->setTooltip("At the end of the song: go back to row 1 (on) or stop (off).");
-        add(btn("+ ADD ROW", [this] {
-            auto &e = ui.eng(); int n = e.songLen.load(); if (n >= Engine::kSongRows) return;
-            e.songPat[n] = (uint8_t)ui.editPattern(); e.songRep[n] = 1; e.songLen.store(n + 1);
-        }, "Add a row with the selected pattern."));
-        add(btn("CLEAR", [this] { auto &e = ui.eng(); e.songMode.store(false); e.songLen.store(0); }, "Remove every row."));
-        for (int r = 0; r < Engine::kSongRows; ++r) {
-            Row row;
-            row.pat = std::make_unique<Choice>();
-            row.pat->text = [this, r] { return "Pattern " + patName(ui.eng().songPat[r]); };
-            row.pat->build = [this, r](juce::PopupMenu &m) { for (int p = 0; p < kPatterns; ++p) m.addItem("Pattern " + patName(p), true, ui.eng().songPat[r] == p, [this, r, p] { ui.eng().songPat[r] = (uint8_t)p; }); };
-            row.rep = std::make_unique<NumBox>(); row.rep->lo = 1; row.rep->hi = 64; row.rep->def = 1;
-            row.rep->get = [this, r] { return (int)ui.eng().songRep[r]; }; row.rep->set = [this, r](int v) { ui.eng().songRep[r] = (uint8_t)v; };
-            row.rep->fmt = [](int v) { return "x" + juce::String(v); };
-            row.rep->highlighted = [this, r] { return ui.eng().songMode.load() && ui.eng().playing.load() && ui.eng().songRow.load() == r; };
-            row.del = std::make_unique<Btn>("X", [this, r] {
-                auto &e = ui.eng(); int n = e.songLen.load(); if (r >= n) return;
-                for (int i = r; i < n - 1; ++i) { e.songPat[i] = e.songPat[i + 1]; e.songRep[i] = e.songRep[i + 1]; }
-                e.songLen.store(n - 1); if (n - 1 == 0) e.songMode.store(false);
-            });
-            addChildComponent(*row.pat); addChildComponent(*row.rep); addChildComponent(*row.del);
-            rows.push_back(std::move(row));
-        }
-    }
-    template <typename T> T *add(std::unique_ptr<T> c) { auto *p = c.get(); addAndMakeVisible(*p); items.push_back(std::move(c)); return p; }
-    int contentHeight(int) override { return 110 + juce::jmax(4, ui.eng().songLen.load()) * 40 + 40; }
-    void resized() override {
-        auto r = getLocalBounds().reduced(8, 6);
-        auto top = r.removeFromTop(36);
-        for (auto &c : items) c->setBounds(top.removeFromLeft(110).reduced(3, 2));
-        r.removeFromTop(50);
-        listArea = r;
-        const int n = ui.eng().songLen.load();
-        for (int i = 0; i < Engine::kSongRows; ++i) {
-            auto &row = rows[(size_t)i];
-            const bool vis = i < n;
-            row.pat->setVisible(vis); row.rep->setVisible(vis); row.del->setVisible(vis);
-            if (!vis) continue;
-            auto rr = r.removeFromTop(40).reduced(0, 3).withTrimmedLeft(50);
-            row.pat->setBounds(rr.removeFromLeft(150)); rr.removeFromLeft(8);
-            row.rep->setBounds(rr.removeFromLeft(70)); rr.removeFromLeft(8);
-            row.del->setBounds(rr.removeFromLeft(34));
-        }
-        shownRows = n;
-    }
-    void paint(juce::Graphics &g) override {
-        g.fillAll(theme::bg);
-        auto &e = ui.eng();
-        drawHint(g, getLocalBounds().reduced(12, 0).withTrimmedTop(46).withHeight(40),
-                 "Each row plays a pattern N times (a pattern's length = its longest track). With HOST SYNC on, the song is laid out from bar 1 of your Reaper project, "
-                 "so jumping around in Reaper lands on the right row. You can also automate the 'Pattern' parameter in Reaper instead of using song mode.");
-        double bars = 0;
-        for (int i = 0; i < e.songLen.load(); ++i) {
-            const Pattern &P = e.patterns[e.songPat[i]];
-            int ml = 1; for (int t = 0; t < kTracks; ++t) { int m = 1 << juce::jlimit(0, 2, (int)P.res[t]); ml = juce::jmax(ml, ((int)P.length[t] + m - 1) / m); }
-            const int y = listArea.getY() + i * 40;
-            const bool cur = e.songMode.load() && e.playing.load() && e.songRow.load() == i;
-            g.setColour(cur ? theme::accent : theme::panel); g.fillRoundedRectangle((float)listArea.getX(), (float)y + 2.f, 470.f, 36.f, 5.f);
-            g.setColour(theme::text); g.setFont(theme::font(13.f, true));
-            g.drawText(juce::String(i + 1), listArea.getX() + 8, y, 36, 40, juce::Justification::centredLeft);
-            g.setColour(theme::sub); g.setFont(theme::font(12.f));
-            g.drawText("bar " + juce::String(bars + 1, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + "  (" + juce::String(ml * e.songRep[i] / 16.0, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " bars)",
-                       listArea.getX() + 330, y, 140, 40, juce::Justification::centredLeft);
-            bars += ml * e.songRep[i] / 16.0;
-        }
-        if (e.songLen.load() == 0) drawHint(g, listArea.withHeight(30), "No rows yet: pick a pattern (A-H at the top) and press + ADD ROW.");
-    }
-    void tick() override {
-        if (shownRows != ui.eng().songLen.load()) { resized(); if (auto *p = getParentComponent()) p->resized(); }
-        repaint();
-        for (auto &c : items) c->repaint();
-        for (int i = 0; i < shownRows; ++i) { rows[(size_t)i].pat->repaint(); rows[(size_t)i].rep->repaint(); }
-    }
+    StackPage(UiState &u, std::vector<std::unique_ptr<Page>> p) : Page(u), parts(std::move(p)) { for (auto &x : parts) addAndMakeVisible(*x); }
+    int contentHeight(int w) override { int h = 0; for (auto &x : parts) h += x->contentHeight(w); return h; }
+    void resized() override { int y = 0; for (auto &x : parts) { int h = x->contentHeight(getWidth()); x->setBounds(0, y, getWidth(), h); y += h; } }
+    void tick() override { for (auto &x : parts) x->tick(); }
 private:
-    struct Row { std::unique_ptr<Choice> pat; std::unique_ptr<NumBox> rep; std::unique_ptr<Btn> del; };
-    std::vector<std::unique_ptr<juce::Component>> items;
-    std::vector<Row> rows;
-    juce::Rectangle<int> listArea;
-    int shownRows = -1;
+    std::vector<std::unique_ptr<Page>> parts;
 };
 
 } // namespace
 
 std::unique_ptr<Page> makeSeqPage(UiState &u) { return std::make_unique<SeqPage>(u); }
 std::unique_ptr<Page> makeSoundPage(UiState &u) { return std::make_unique<SoundPage>(u); }
-std::unique_ptr<Page> makeModPage(UiState &u) { return std::make_unique<ModPage>(u); }
+std::unique_ptr<Page> makeModPage(UiState &u) {
+    std::vector<std::unique_ptr<Page>> p;
+    p.push_back(std::make_unique<ModPage>(u));
+    p.push_back(std::make_unique<LfoPage>(u));
+    return std::make_unique<StackPage>(u, std::move(p));
+}
 std::unique_ptr<Page> makeSamplePage(UiState &u) { return std::make_unique<SamplePage>(u); }
 std::unique_ptr<Page> makeMixPage(UiState &u) { return std::make_unique<MixPage>(u); }
 std::unique_ptr<Page> makeFxPage(UiState &u) { return std::make_unique<FxPage>(u); }
 std::unique_ptr<Page> makeLfoPage(UiState &u) { return std::make_unique<LfoPage>(u); }
-std::unique_ptr<Page> makeSongPage(UiState &u) { return std::make_unique<SongPage>(u); }

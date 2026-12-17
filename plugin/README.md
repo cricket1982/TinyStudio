@@ -3,8 +3,8 @@
 TinyStudio as a plugin for Reaper (or any VST3 host on Windows). It's the same sound engine as the Android app, with
 a desktop interface built around the sequencer: chance on every step, p-locks with their own chance, conditions,
 repeatable "locked" dice, and a density control you can automate. Drums, synths, the Serge / West Coast voices,
-Plaits, slicer, sampler and granular engines, per-track inserts, the send delay and reverb, master effects and
-performance FX all come along. Surge XT stays in the Android app.
+Plaits, slicer, sampler and granular engines, per-track inserts, the send delay and reverb and master effects all
+come along. Surge XT, song mode and the performance FX stay in the Android app.
 
 ## Installing
 
@@ -22,8 +22,22 @@ It's 64-bit only.
 - **FREE**: TinyStudio's own PLAY button runs it (still at Reaper's tempo). Handy for jamming without rolling the transport.
 - **Patterns** A to H: click to switch. While playing, the change waits for the end of the current pattern (orange = queued).
   The **Pattern** parameter can be automated in Reaper, so you can arrange by drawing pattern changes on an automation lane.
-- **Song mode** (SONG page) lays rows of patterns out from Reaper's bar 1. Jumping to bar 9 in Reaper lands on whatever
-  row is playing at bar 9.
+
+## Tabs
+
+- **SEQ**: the step grid and step editor. Underneath, **SOUND KNOBS** shows the selected track's knobs (so you can
+  p-lock without switching tabs) and **ALL TRACKS** shows every track's steps.
+- **SOUND**: engine, inserts and all the knobs. Sample engines get a sample panel here too: waveform, LOAD,
+  **<** / **>** to step through the other samples in the same folder, AUDITION, and quick slicing.
+- **SAMPLE**: deeper sample editing (slice markers, sensitivity, slices to steps, shuffle).
+- **MOD / LFO**: the per-track mod matrix and arpeggiator, and the 4 global LFOs.
+- **MIX** and **FX**: levels, sends, outputs, the send delay/reverb and the 4 master effects.
+
+## Your own default
+
+MENU > **Save as default for new instances** stores the current setup (patterns, sounds, samples, effects and settings).
+New TinyStudio instances, and MENU > New project, then start from it. **Forget saved default** goes back to the
+built-in starter beat. The file lives in `%APPDATA%\TinyStudio\default-project.tinystudio`.
 
 ## Outputs
 
