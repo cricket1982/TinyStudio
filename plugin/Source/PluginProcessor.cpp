@@ -210,8 +210,9 @@ void TinyStudioProcessor::setMachine(int t, int m, bool applyDefaults) {
     Machine *mach = makeMachine(m, eng->sr, &eng->tracks[t].slot);
     eng->post({C_SET_MACHINE, t, m, 0, mach});
     if (applyDefaults) {
-        for (int i = 0; i < 12; ++i) setParam(t, i, paramDefault(m, i));
-        for (int i = 24; i < 40; ++i) setParam(t, i, paramDefault(m, i));
+        // defs:: matters here: the member paramDefault(track, i) would read the wrong thing
+        for (int i = 0; i < 12; ++i) setParam(t, i, defs::paramDefault(m, i));
+        for (int i = 24; i < 40; ++i) setParam(t, i, defs::paramDefault(m, i));
         if (isPatchEngine(m)) applyPatch(t, sergePatch(getParam(t, 0)));
     }
 }
@@ -319,6 +320,40 @@ bool TinyStudioProcessor::loadSample(int t, const juce::File &f, bool autoSlice)
     if (autoSlice) { if (extras[t].machine == 9) sliceTransients(t, extras[t].sliceSens); else setSlices(t, {0}); }
     else setSlices(t, extras[t].slices);
     return true;
+}
+
+static bool isAudioFile(const juce::File &f) {
+    return f.hasFileExtension("wav;aif;aiff;flac;mp3;ogg");
+}
+
+juce::Array<juce::File> TinyStudioProcessor::sampleSiblings(int t) const {
+    juce::Array<juce::File> out;
+    if (extras[t].samplePath.isEmpty()) return out;
+    const juce::File dir = juce::File(extras[t].samplePath).getParentDirectory();
+    if (!dir.isDirectory()) return out;
+    for (const auto &e : juce::RangedDirectoryIterator(dir, false, "*", juce::File::findFiles))
+        if (isAudioFile(e.getFile()) && !e.isHidden()) out.add(e.getFile());
+    struct ByName { static int compareElements(const juce::File &a, const juce::File &b) { return a.getFileName().compareNatural(b.getFileName()); } } cmp;
+    out.sort(cmp);
+    return out;
+}
+
+bool TinyStudioProcessor::browseSample(int t, int dir) {
+    auto files = sampleSiblings(t);
+    if (files.isEmpty()) return false;
+    int i = files.indexOf(juce::File(extras[t].samplePath));
+    i = i < 0 ? 0 : ((i + dir) % files.size() + files.size()) % files.size();
+    for (int tries = 0; tries < files.size(); ++tries) {   // skip files that won't open
+        if (loadSample(t, files[i])) {
+            const int m = extras[t].machine;
+            if (auditionOnBrowse && !eng->playing.load() && (m == 9 || m == 20)) {
+                eng->post({C_NOTE_ON, t, m == 9 ? 0 : 60, 0.9f, nullptr});
+            }
+            return true;
+        }
+        i = ((i + (dir < 0 ? -1 : 1)) % files.size() + files.size()) % files.size();
+    }
+    return false;
 }
 
 void TinyStudioProcessor::setSlices(int t, std::vector<int> s) {

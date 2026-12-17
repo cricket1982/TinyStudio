@@ -64,6 +64,11 @@ public:
     juce::String destName(int d) const;
 
     bool loadSample(int t, const juce::File &f, bool autoSlice = true);
+    /** the audio files in the same folder as track t's sample, in name order */
+    juce::Array<juce::File> sampleSiblings(int t) const;
+    /** load the previous (-1) or next (+1) audio file from the same folder; wraps around */
+    bool browseSample(int t, int dir);
+    bool auditionOnBrowse = true;
     void setSlices(int t, std::vector<int> s);
     void sliceEven(int t, int count);
     void sliceTransients(int t, float sensitivity);

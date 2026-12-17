@@ -46,7 +46,13 @@ public:
     bool isInterestedInFileDrag(const juce::StringArray &files) override;
     void filesDropped(const juce::StringArray &files, int, int) override;
     bool keyPressed(const juce::KeyPress &k) override;
+    // dialogs drawn inside the plugin window (separate pop-up windows can hide behind the host's plugin window)
+    void showMessage(const juce::String &title, const juce::String &text);
+    void confirm(const juce::String &title, const juce::String &text, const juce::String &okLabel, std::function<void()> onOk);
+    void askText(const juce::String &title, const juce::String &initial, std::function<void(juce::String)> onOk);
 private:
+    std::unique_ptr<juce::Component> dialog;
+    void closeDialog();
     void timerCallback() override;
     TinyStudioProcessor &proc;
     std::unique_ptr<TopBar> top;

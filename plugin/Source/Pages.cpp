@@ -713,6 +713,17 @@ public:
         addAndMakeVisible(wave);
         wave.setTooltip("Click to audition (slicer: the slice under the mouse).  Shift-click: add a slice.  Right-click a marker: remove it.");
         add(btn("LOAD SAMPLE", [this] { choose(); }, "Load a WAV / AIFF / FLAC / MP3 / OGG file into this track."));
+        add(btn("<", [this] { browse(-1); }, "Previous sample in the same folder."))->fontSize = 16.f;
+        add(btn(">", [this] { browse(1); }, "Next sample in the same folder."))->fontSize = 16.f;
+        {
+            auto b = std::make_unique<Btn>();
+            b->text = [] { return juce::String("AUDITION"); };
+            b->isOn = [this] { return ui.proc.auditionOnBrowse; };
+            b->onClick = [this] { ui.proc.auditionOnBrowse = !ui.proc.auditionOnBrowse; };
+            b->colour = theme::green; b->fontSize = 11.f;
+            b->setTooltip("Play each sample as you step through them with < and > (slicer: slice 1; only while stopped).");
+            add(std::move(b));
+        }
         add(btn("SLICER", [this] { ui.proc.setMachine(ui.track, 9); if (ui.proc.extras[ui.track].preview) ui.proc.sliceTransients(ui.track, ui.proc.extras[ui.track].sliceSens); }, "Switch this track to the slicer engine."));
         add(btn("SAMPLER", [this] { ui.proc.setMachine(ui.track, 20); }, "One-shot sampler: plays the whole sample, the step's note transposes (C4 = original)."));
         add(btn("GRANULAR", [this] { ui.proc.setMachine(ui.track, 11); }, "Granular engine."));
@@ -742,26 +753,31 @@ public:
         }, "Give every step that's on a random slice."));
     }
     template <typename T> T *add(std::unique_ptr<T> c) { auto *p = c.get(); addAndMakeVisible(*p); items.push_back(std::move(c)); return p; }
+    void browse(int dir) {
+        if (ui.proc.extras[ui.track].samplePath.isEmpty()) { choose(); return; }
+        if (!ui.proc.browseSample(ui.track, dir))
+            if (auto *ed = findParentComponentOfClass<TinyStudioEditor>()) ed->showMessage("Sample", "No other audio files found next to " + juce::File(ui.proc.extras[ui.track].samplePath).getFileName());
+    }
     void choose() {
         chooser = std::make_unique<juce::FileChooser>("Load sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser &fc) {
             auto f = fc.getResult(); if (!f.existsAsFile()) return;
             if (!usesSample(ui.machine())) ui.proc.setMachine(ui.track, 9);
-            if (!ui.proc.loadSample(ui.track, f)) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Sample", "Couldn't read " + f.getFileName());
+            if (!ui.proc.loadSample(ui.track, f))
+                if (auto *ed = findParentComponentOfClass<TinyStudioEditor>()) ed->showMessage("Sample", "Couldn't read " + f.getFileName());
         });
     }
     int contentHeight(int) override { return 560; }
     void resized() override {
         auto r = getLocalBounds().reduced(8, 6);
         auto top = r.removeFromTop(78);
-        const int ws[] = {110, 80, 84, 90, 60, 60, 70, 70, 120, 86};
+        const int ws[] = {104, 38, 38, 78, 72, 76, 84, 58, 58, 66, 66, 116, 76};
         for (size_t i = 0; i < items.size(); ++i) {
             auto b = top.removeFromLeft(ws[i]).reduced(3, 0);
-            if (i == 4) top.removeFromLeft(0);
             if (dynamic_cast<Knob *>(items[i].get())) items[i]->setBounds(b.withHeight(76));
             else if (dynamic_cast<NumBox *>(items[i].get())) items[i]->setBounds(b.withTrimmedTop(16).withHeight(46));
             else items[i]->setBounds(b.withTrimmedTop(30).withHeight(32));
-            if (i == 3) top.removeFromLeft(16);
+            if (i == 3 || i == 6) top.removeFromLeft(14);
         }
         infoArea = r.removeFromTop(26);
         wave.setBounds(r.removeFromTop(juce::jmax(200, juce::jmin(360, r.getHeight() - 70))));
@@ -772,7 +788,12 @@ public:
         auto &x = ui.proc.extras[ui.track];
         const int m = ui.machine();
         juce::String s = "Track " + juce::String(ui.track + 1) + ": " + machines()[(size_t)m].name;
-        if (x.preview) s << "  -  " << juce::File(x.samplePath).getFileName() << "  (" << juce::String(x.preview->getNumSamples() / x.previewRate, 2) << " s, " << (int)x.slices.size() << " slices)";
+        if (x.preview) {
+            s << "  -  " << juce::File(x.samplePath).getFileName() << "  (" << juce::String(x.preview->getNumSamples() / x.previewRate, 2) << " s, " << (int)x.slices.size() << " slices)";
+            if (x.samplePath != siblingsFor) { siblingsFor = x.samplePath; siblings = ui.proc.sampleSiblings(ui.track); }
+            const int i = siblings.indexOf(juce::File(x.samplePath));
+            if (i >= 0) s << "   " << (i + 1) << " / " << siblings.size() << " in " << juce::File(x.samplePath).getParentDirectory().getFileName();
+        }
         drawHint(g, infoArea, s, theme::text, 13.f);
         juce::String h = m == 9 ? "Slicer: each step plays the slice in its Note field (S1, S2 ...). MIDI in: C4 = slice 1, C#4 = slice 2 ..."
                        : m == 20 ? "Sampler: Start and Length are on the SOUND page. The step's note transposes (C4 = original pitch)."
@@ -788,6 +809,8 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> infoArea, helpArea;
     int even = 16;
+    juce::String siblingsFor;
+    juce::Array<juce::File> siblings;
 };
 
 // ======================================================================== MIX

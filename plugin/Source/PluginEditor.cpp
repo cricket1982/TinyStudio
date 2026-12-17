@@ -3,6 +3,102 @@
 
 using namespace defs;
 
+// ---------------------------------------------------------------- in-window dialog
+class Dialog : public juce::Component {
+public:
+    Dialog(const juce::String &t, const juce::String &msg) : title(t), text(msg) { setWantsKeyboardFocus(true); }
+    std::vector<std::unique_ptr<Btn>> buttons;
+    std::unique_ptr<juce::TextEditor> field;
+    std::function<void()> onEnter, onEscape;
+    juce::Rectangle<int> box() const {
+        const int w = juce::jmin(560, getWidth() - 40);
+        const int lines = juce::jmax(1, juce::Font(14.f).getStringWidth(text) / (w - 40) + 1 + text.length() / 400 + juce::StringArray::fromLines(text).size() - 1);
+        const int h = 60 + (text.isEmpty() ? 0 : juce::jmin(320, lines * 19 + 10)) + (field ? 40 : 0) + 50;
+        return juce::Rectangle<int>(w, h).withCentre(getLocalBounds().getCentre());
+    }
+    void paint(juce::Graphics &g) override {
+        g.fillAll(juce::Colours::black.withAlpha(.55f));
+        auto b = box();
+        g.setColour(theme::panel2); g.fillRoundedRectangle(b.toFloat(), 8.f);
+        g.setColour(theme::panel3); g.drawRoundedRectangle(b.toFloat(), 8.f, 1.f);
+        g.setColour(theme::text); g.setFont(theme::font(16.f, true));
+        g.drawText(title, b.reduced(20, 14).withHeight(24), juce::Justification::centredLeft);
+        g.setColour(theme::sub); g.setFont(theme::font(14.f));
+        g.drawFittedText(text, b.reduced(20, 0).withTrimmedTop(48).withTrimmedBottom(50 + (field ? 40 : 0)), juce::Justification::topLeft, 20);
+    }
+    void resized() override {
+        auto b = box().reduced(20, 12);
+        auto row = b.removeFromBottom(34);
+        for (int i = (int)buttons.size() - 1; i >= 0; --i) { buttons[(size_t)i]->setBounds(row.removeFromRight(130)); row.removeFromRight(8); }
+        if (field) field->setBounds(b.removeFromBottom(46).withTrimmedBottom(10));
+    }
+    bool keyPressed(const juce::KeyPress &k) override {
+        if (k == juce::KeyPress::escapeKey && onEscape) { onEscape(); return true; }
+        if (k == juce::KeyPress::returnKey && onEnter) { onEnter(); return true; }
+        return false;
+    }
+    void mouseDown(const juce::MouseEvent &) override {}
+private:
+    juce::String title, text;
+};
+
+void TinyStudioEditor::closeDialog() {
+    if (!dialog) return;
+    auto *d = dialog.release();
+    d->setVisible(false);
+    removeChildComponent(d);
+    juce::MessageManager::callAsync([d] { delete d; });   // we may be inside one of its buttons' callbacks
+}
+
+static std::unique_ptr<Btn> dialogBtn(const juce::String &text, bool primary, std::function<void()> f) {
+    auto b = std::make_unique<Btn>(text, std::move(f));
+    b->isOn = [primary] { return primary; };
+    b->colour = theme::accent;
+    return b;
+}
+
+void TinyStudioEditor::showMessage(const juce::String &title, const juce::String &text) {
+    closeDialog();
+    auto d = std::make_unique<Dialog>(title, text);
+    d->buttons.push_back(dialogBtn("OK", true, [this] { closeDialog(); }));
+    d->onEnter = d->onEscape = [this] { closeDialog(); };
+    for (auto &b : d->buttons) d->addAndMakeVisible(*b);
+    addAndMakeVisible(*d); d->setBounds(getLocalBounds()); d->grabKeyboardFocus();
+    dialog = std::move(d);
+}
+
+void TinyStudioEditor::confirm(const juce::String &title, const juce::String &text, const juce::String &okLabel, std::function<void()> onOk) {
+    closeDialog();
+    auto d = std::make_unique<Dialog>(title, text);
+    d->buttons.push_back(dialogBtn("Cancel", false, [this] { closeDialog(); }));
+    d->buttons.push_back(dialogBtn(okLabel, true, [this, onOk] { closeDialog(); onOk(); }));
+    d->onEscape = [this] { closeDialog(); };
+    d->onEnter = [this, onOk] { closeDialog(); onOk(); };
+    for (auto &b : d->buttons) d->addAndMakeVisible(*b);
+    addAndMakeVisible(*d); d->setBounds(getLocalBounds()); d->grabKeyboardFocus();
+    dialog = std::move(d);
+}
+
+void TinyStudioEditor::askText(const juce::String &title, const juce::String &initial, std::function<void(juce::String)> onOk) {
+    closeDialog();
+    auto d = std::make_unique<Dialog>(title, juce::String());
+    d->field = std::make_unique<juce::TextEditor>();
+    auto *fe = d->field.get();
+    fe->setText(initial); fe->setFont(theme::font(15.f)); fe->selectAll();
+    fe->setColour(juce::TextEditor::backgroundColourId, theme::well); fe->setColour(juce::TextEditor::textColourId, theme::text);
+    fe->setColour(juce::TextEditor::outlineColourId, theme::panel3); fe->setColour(juce::TextEditor::focusedOutlineColourId, theme::accent);
+    auto ok = [this, fe, onOk] { auto t = fe->getText().trim(); closeDialog(); if (t.isNotEmpty()) onOk(t); };
+    fe->onReturnKey = ok;
+    fe->onEscapeKey = [this] { closeDialog(); };
+    d->buttons.push_back(dialogBtn("Cancel", false, [this] { closeDialog(); }));
+    d->buttons.push_back(dialogBtn("OK", true, ok));
+    d->addAndMakeVisible(*fe);
+    for (auto &b : d->buttons) d->addAndMakeVisible(*b);
+    addAndMakeVisible(*d); d->setBounds(getLocalBounds());
+    fe->grabKeyboardFocus();
+    dialog = std::move(d);
+}
+
 // ---------------------------------------------------------------- knob factories
 std::unique_ptr<Knob> trackKnob(UiState &ui, int i) {
     auto k = std::make_unique<Knob>();
@@ -132,7 +228,7 @@ public:
             chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser &fc) {
                 auto f = fc.getResult(); if (!f.existsAsFile()) return;
                 juce::String err;
-                if (!proc.importProjectFile(f, err)) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Import", err);
+                if (!proc.importProjectFile(f, err)) editor.showMessage("Import", err);
                 ui.selectTrack(ui.track); editor.refreshAll();
             });
         });
@@ -145,27 +241,25 @@ public:
             });
         });
         m.addItem("Rename project...", [this] {
-            auto *w = new juce::AlertWindow("Rename", "Project name", juce::MessageBoxIconType::NoIcon);
-            w->addTextEditor("n", proc.projectName); w->addButton("OK", 1); w->addButton("Cancel", 0);
-            w->enterModalState(true, juce::ModalCallbackFunction::create([this, w](int r) { if (r == 1) proc.projectName = w->getTextEditorContents("n"); }), true);
+            editor.askText("Rename project", proc.projectName, [this](juce::String n) { proc.projectName = n; });
         });
         m.addSeparator();
-        m.addItem("New project (clear everything)", [this] {
-            juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "New project", "Clear all patterns, sounds and settings?", "Clear", "Cancel", nullptr,
-                juce::ModalCallbackFunction::create([this](int r) { if (r) { proc.initProject(); ui.selectTrack(0); editor.refreshAll(); } }));
+        m.addItem("New project (clear everything)...", [this] {
+            editor.confirm("New project", "Clear every pattern, sound, sample and setting and start again from the starter beat?", "Clear everything",
+                           [this] { proc.initProject(); ui.selectTrack(0); editor.refreshAll(); });
         });
         m.addItem("Panic (all notes off)", [this] { proc.engine().post({C_PANIC, 0, 0, 0, nullptr}); });
         m.addSeparator();
-        m.addItem("How the outputs work...", [] {
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Outputs",
+        m.addItem("How the outputs work...", [this] {
+            editor.showMessage("Outputs",
                 "Main (pins 1-2): the full mix with the send delay, reverb and master effects.\n\n"
                 "Each track can be switched from MAIN to OWN in the track list or on the MIX page. An OWN track leaves the main mix "
                 "and comes out of its own stereo output (Track 1 = pins 3-4, Track 2 = pins 5-6 ... Track 8 = pins 17-18). "
                 "Its delay/reverb sends still feed the main mix.\n\n"
                 "In Reaper: right-click the plugin's I/O button > 'Build multichannel routing for output pins', or route pins to child tracks.");
         });
-        m.addItem("MIDI in...", [] {
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "MIDI in",
+        m.addItem("MIDI in...", [this] {
+            editor.showMessage("MIDI in",
                 "Notes on MIDI channels 1-8 play tracks 1-8 live.\nNotes on channels 9-16 play the selected track.\n\n"
                 "For the slicer, note 60 = slice 1, 61 = slice 2 and so on.");
         });
@@ -339,6 +433,7 @@ void TinyStudioEditor::refreshAll() {
 void TinyStudioEditor::paint(juce::Graphics &g) { g.fillAll(theme::bg); }
 
 void TinyStudioEditor::resized() {
+    if (dialog) dialog->setBounds(getLocalBounds());
     auto r = getLocalBounds();
     top->setBounds(r.removeFromTop(74));
     tracks->setBounds(r.removeFromLeft(210));
@@ -371,9 +466,9 @@ bool TinyStudioEditor::isInterestedInFileDrag(const juce::StringArray &files) {
 void TinyStudioEditor::filesDropped(const juce::StringArray &files, int, int) {
     if (files.isEmpty()) return;
     juce::File f(files[0]);
-    if (f.hasFileExtension("json")) { juce::String err; if (!proc.importProjectFile(f, err)) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Import", err); refreshAll(); return; }
+    if (f.hasFileExtension("json")) { juce::String err; if (!proc.importProjectFile(f, err)) showMessage("Import", err); refreshAll(); return; }
     if (!usesSample(ui.machine())) proc.setMachine(ui.track, 9);
-    if (!proc.loadSample(ui.track, f)) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Sample", "Couldn't read " + f.getFileName());
+    if (!proc.loadSample(ui.track, f)) showMessage("Sample", "Couldn't read " + f.getFileName());
     showPage(3);
     refreshAll();
 }

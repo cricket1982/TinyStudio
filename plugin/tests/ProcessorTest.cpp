@@ -181,6 +181,39 @@ int main(int argc, char **argv) {
         check(ok && p.extras[0].machine == M_SYNTH && p.engine().lfos[0].dest[0] == 1 * defs::DEST_STRIDE + 3, "imports an app project (Surge XT track -> Poly Synth, old LFO targets converted)");
     }
 
+    // ---- engine defaults when switching engines (sampler: start at 0, no transpose)
+    {
+        p.setMachine(4, 20);
+        check(p.getParam(4, 0) == .5f && p.getParam(4, 1) == 0.f && p.getParam(4, 2) == 1.f && p.getParam(4, 7) == 0.f, "Sampler starts with its defaults (pitch 0, start 0, full length, no drive)");
+        bool all = true;
+        for (int m = 0; m < defs::machineCount(); ++m) {
+            if (m == defs::SURGEXT) continue;
+            p.setMachine(3, m);
+            for (int i = 0; i < 12; ++i) if (std::abs(p.getParam(3, i) - defs::paramDefault(m, i)) > 1e-6f && !(defs::isPatchEngine(m))) all = false;
+        }
+        check(all, "every engine gets its own default knob values");
+    }
+    // ---- browsing samples in a folder
+    {
+        File dir = File::getSpecialLocation(File::tempDirectory).getChildFile("ts_browse"); dir.deleteRecursively(); dir.createDirectory();
+        for (auto n : {"kick 2.wav", "kick 10.wav", "snare.wav", "notes.txt"}) {
+            File f = dir.getChildFile(n);
+            if (f.hasFileExtension("txt")) { f.replaceWithText("x"); continue; }
+            WavAudioFormat wf; std::unique_ptr<AudioFormatWriter> w(wf.createWriterFor(new FileOutputStream(f), 44100, 1, 16, {}, 0));
+            AudioBuffer<float> b(1, 4410); for (int i = 0; i < 4410; ++i) b.setSample(0, i, std::sin(i * .1f) * .5f); w->writeFromAudioSampleBuffer(b, 0, 4410);
+        }
+        p.setMachine(4, 20);
+        p.loadSample(4, dir.getChildFile("kick 2.wav"));
+        auto names = [&] { return File(p.extras[4].samplePath).getFileName(); };
+        check(p.sampleSiblings(4).size() == 3, "finds the 3 audio files in the folder (ignores other files)");
+        p.browseSample(4, 1); const String n1 = names();
+        p.browseSample(4, 1); const String n2 = names();
+        p.browseSample(4, 1); const String n3 = names();
+        p.browseSample(4, -1); const String n4 = names();
+        printf("      next: %s, %s, %s; prev: %s\n", n1.toRawUTF8(), n2.toRawUTF8(), n3.toRawUTF8(), n4.toRawUTF8());
+        check(n1 == "kick 10.wav" && n2 == "snare.wav" && n3 == "kick 2.wav" && n4 == "snare.wav", "next / previous step through the folder in name order and wrap around");
+    }
+
     // ---- UI snapshots of every page
     if (argc > 1) {
         p.initProject();
@@ -201,7 +234,21 @@ int main(int argc, char **argv) {
             File out = File(argv[1]).getChildFile("page" + String(pg) + ".png"); out.deleteFile();
             FileOutputStream os(out); PNGImageFormat().writeImageToStream(img, os);
         }
-        printf("wrote 8 page snapshots to %s\n", argv[1]);
+        // sample page with a sample, and the New project dialog
+        p.setMachine(2, 9);
+        p.loadSample(2, File::getSpecialLocation(File::tempDirectory).getChildFile("ts_browse").getChildFile("snare.wav"));
+        ed->ui.selectTrack(2); ed->showPage(3); ed->refreshAll();
+        for (int i = 0; i < 3; ++i) MessageManager::getInstance()->runDispatchLoopUntil(30);
+        { auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.f); File out = File(argv[1]).getChildFile("sample.png"); out.deleteFile(); FileOutputStream os(out); PNGImageFormat().writeImageToStream(img, os); }
+        bool cleared = false;
+        ed->confirm("New project", "Clear every pattern, sound, sample and setting and start again from the starter beat?", "Clear everything", [&] { cleared = true; });
+        for (int i = 0; i < 3; ++i) MessageManager::getInstance()->runDispatchLoopUntil(30);
+        { auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.f); File out = File(argv[1]).getChildFile("dialog.png"); out.deleteFile(); FileOutputStream os(out); PNGImageFormat().writeImageToStream(img, os); }
+        ed->keyPressed(KeyPress(KeyPress::returnKey));
+        for (auto *c : ed->getChildren()) if (c->getWidth() == ed->getWidth() && c->getHeight() == ed->getHeight() && c->isVisible()) c->keyPressed(KeyPress(KeyPress::returnKey));
+        MessageManager::getInstance()->runDispatchLoopUntil(30);
+        check(cleared, "in-window confirm dialog runs its action");
+        printf("wrote page snapshots to %s\n", argv[1]);
         stop();
     }
     p.releaseResources();
