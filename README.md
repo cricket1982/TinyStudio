@@ -10,9 +10,9 @@ A suite of interconnected music modules for an Android tablet. It's built around
 | **PLAY** | Big pads, a two-octave keyboard or 4×4 slice pads, plus an **XY pad** that plays any two parameters of the selected track. It springs back on release or stays put, and writes p-locks while a step is being edited. |
 | **SOUND** | The selected track's engine, with knobs grouped into sections (sources, filter, envelopes, character, mod sources, mix, inserts). A built-in **8-slot mod matrix** sits underneath. |
 | **SAMPLE** | Slicer (transient detection plus slice points you place and drag yourself), one-shot sampler (drag start/end on the waveform) and granular (drag the grain position). |
-| **MIX** | Level, pan, delay/reverb sends, mute/solo, master returns and the pumping bus compressor. |
+| **MIX** | Level, pan, sends A/B, mute/solo, master returns and the pumping bus compressor. |
 | **LFO** | Four global LFOs (synced or free), each with three destinations. They can also be picked as mod-matrix sources. |
-| **FX** | Master chain (delay, reverb, four effect slots) and performance FX pads with an XY filter. |
+| **FX** | Master chain (send A, send B, four effect slots, all Airwindows) and performance FX pads with an XY filter. |
 | **SONG** | Pattern chain with repeat counts. |
 
 The top bar also holds play, tempo, swing, the 8 tracks (tap to select, hold to change engine, **M** to mute), patterns A–H, FILL and REC.
@@ -101,3 +101,14 @@ New deep effects (all six knobs + mix, all p-lockable and mod targets), in a gro
 - **Multi Filter**: Ladder 24, LP12, Band, HP12, HP24, Notch, Peak, Comb +/−, Vowel; Cutoff, Reso, Drive, envelope follower amount and speed.
 
 The master **send delay** is now the same character echo: Model, Time, Feedback, Tone, Level, Wow, Age, Spread, Drive, plus a DUB THROW button. The old Filter / Drive / Echo / Tape inserts are hidden from the picker but still load in older projects.
+
+## Airwindows effects (v1.0)
+Every insert, master FX slot and both send effects now run **Airwindows** effects by Chris Johnson (MIT): 263 of them,
+picked by category (reverbs, delays, tape, saturation, filters, dynamics, lo-fi, amp sims, stereo …).
+Only effects with up to 8 parameters are offered, so every parameter of every effect is p-lockable, LFO-able and a mod-matrix target.
+- **Inserts:** controls 1-4 are track params 16-19 (A) / 20-23 (B), controls 5-8 are 40-43 / 44-47.
+- **Sends:** track Dly sends feed **send A** (default TapeDelay2), Rev sends feed **send B** (default Galactic), each with a Return level. DUB THROW feeds the whole mix into send A; FREEZE stops new input into send B.
+- **Master slots:** same 8-control layout in the master params.
+- Projects saved before this keep their sounds and patterns, but their old built-in inserts and master FX start empty (the app says so when it loads one).
+
+`app/src/main/cpp/third_party/airwindows` comes from Paul Walker's airwin2rack (MIT); `tools/gen_airwindows.py` regenerates it. `app/src/main/cpp/awfx` is the host that runs them.

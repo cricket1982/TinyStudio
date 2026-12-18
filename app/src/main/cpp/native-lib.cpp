@@ -178,14 +178,31 @@ JFN(void, setRes)(JNIEnv *, jclass, jint p, jint t, jint res) {
 JFN(void, warmup)(JNIEnv *, jclass) { wt::bank(); }
 JFN(void, setMasterFx)(JNIEnv *, jclass, jint slot, jint type) {
     if (!gEngine || slot < 0 || slot > 3) return;
-    gEngine->mfx[slot].ensureFor(type);
-    gEngine->mfx[slot].type.store(std::clamp(type, 0, INS_COUNT - 1));
+    gEngine->mfx[slot].setType(std::clamp(type, 0, awfx::count()));
 }
 JFN(void, setInsert)(JNIEnv *, jclass, jint t, jint slot, jint type) {
     if (!gEngine || t < 0 || t >= kTracks || slot < 0 || slot > 1) return;
-    gEngine->tracks[t].ins[slot].ensureFor(type);
-    gEngine->tracks[t].ins[slot].type.store(std::clamp(type, 0, INS_COUNT - 1));
+    gEngine->tracks[t].ins[slot].setType(std::clamp(type, 0, awfx::count()));
 }
+JFN(void, setSendFx)(JNIEnv *, jclass, jint slot, jint type) {
+    if (!gEngine || slot < 0 || slot > 1) return;
+    gEngine->sendFx[slot].setType(std::clamp(type, 0, awfx::count()));
+}
+// ---- Airwindows effects: "name\tcategory\tdescription\theavy(0/1)\tparams" for 1..count
+JFN(jobjectArray, fxList)(JNIEnv *env, jclass) {
+    jclass sc = env->FindClass("java/lang/String");
+    jobjectArray arr = env->NewObjectArray(awfx::count(), sc, nullptr);
+    for (int i = 1; i <= awfx::count(); i++) {
+        std::string s = std::string(awfx::name(i)) + "\t" + awfx::category(i) + "\t" + awfx::description(i) + "\t" + (awfx::heavy(i) ? "1" : "0") + "\t" + std::to_string(awfx::numParams(i));
+        jstring js = env->NewStringUTF(s.c_str());
+        env->SetObjectArrayElement(arr, i - 1, js);
+        env->DeleteLocalRef(js);
+    }
+    return arr;
+}
+JFN(jstring, fxParamName)(JNIEnv *env, jclass, jint t, jint p) { return env->NewStringUTF(awfx::paramName(t, p).c_str()); }
+JFN(jfloat, fxParamDefault)(JNIEnv *, jclass, jint t, jint p, jboolean insert) { return awfx::paramDefault(t, p, insert); }
+JFN(jstring, fxParamText)(JNIEnv *env, jclass, jint t, jint p, jfloat v) { return env->NewStringUTF(awfx::paramDisplay(t, p, v).c_str()); }
 /** reset every pattern to empty (used before loading a project, so only non-empty steps need sending) */
 JFN(void, clearPatterns)(JNIEnv *, jclass) {
     if (!gEngine) return;

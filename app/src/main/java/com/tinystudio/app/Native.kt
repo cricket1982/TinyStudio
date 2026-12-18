@@ -40,6 +40,14 @@ object Native {
     @JvmStatic external fun setRes(pattern: Int, track: Int, res: Int)
     @JvmStatic external fun setInsert(track: Int, slot: Int, type: Int)
     @JvmStatic external fun setMasterFx(slot: Int, type: Int)
+    /** send effect A (track Dly sends) or B (track Rev sends) */
+    @JvmStatic external fun setSendFx(slot: Int, type: Int)
+    /** Airwindows effects 1..n: "name\tcategory\tdescription\theavy(0/1)\tparams" */
+    @JvmStatic external fun fxList(): Array<String>
+    @JvmStatic external fun fxParamName(type: Int, p: Int): String
+    /** insert = Dry/Wet style controls start part-wet (sends stay fully wet) */
+    @JvmStatic external fun fxParamDefault(type: Int, p: Int, insert: Boolean): Float
+    @JvmStatic external fun fxParamText(type: Int, p: Int, v: Float): String
     @JvmStatic external fun warmup()
     @JvmStatic external fun clearPatterns()
 
