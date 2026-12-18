@@ -66,7 +66,7 @@ class SoundModule(s: StudioView) : Module(s) {
         secs.add(Sec("Mix", listOf(12, 13, 14, 15), 0xFF8A93A6.toInt()))
         for (slot in 0 until 2) {
             val ty = tr.insType[slot]
-            val cells = arrayListOf(-1) + (0..6).map { Defs.insIndex(slot, it) }.filter { proj.paramName(t, it).isNotEmpty() }
+            val cells = arrayListOf(-1) + (0 until Fx.MAX_CONTROLS).map { Defs.insIndex(slot, it) }.filter { proj.paramName(t, it).isNotEmpty() }
             secs.add(Sec("Insert ${if (slot == 0) "A" else "B"}", if (ty > 0) cells else listOf(-1), Theme.teal, slot))
         }
         val matrixH = 21f * u
@@ -93,7 +93,7 @@ class SoundModule(s: StudioView) : Module(s) {
                         val ty = tr.insType[sec.insert]
                         val br = RectF(kx + .3f * u, ky + 2f * u * scale, kx + kw * 1.3f - .3f * u, ky + kh - 2f * u * scale)
                         val slot = sec.insert
-                        s.btn(c, br, Defs.inserts[ty].name, ty > 0, onCol = Theme.teal, ts = 1.8f * max(scale, .8f), id = "INS$slot") { app.chooseInsert(t, slot) { s.invalidate() } }
+                        s.btn(c, br, Fx.name(ty), ty > 0, onCol = Theme.teal, ts = 1.8f * max(scale, .8f), id = "INS$slot") { app.chooseInsert(t, slot) { s.invalidate() } }
                         kx += kw * 1.3f
                         continue
                     }

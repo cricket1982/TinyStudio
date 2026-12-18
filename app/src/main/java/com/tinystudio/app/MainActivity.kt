@@ -110,6 +110,7 @@ class MainActivity : Activity() {
         Native.queuePattern(0)
         for (t in 0 until TRACKS) { decoded[t] = null; peakCaches[t] = null }
         project.pushAll()
+        if (p.hadOldFx) toast("This project used the old built-in effects. They're now Airwindows, so its inserts and master FX start empty.")
         restoreBrowseState()
         view.onProjectLoaded()
         for (t in 0 until TRACKS) {
@@ -201,29 +202,31 @@ class MainActivity : Activity() {
             }.setNegativeButton("Cancel", null).show()
     }
 
-    /** grouped effect list; the old versions of filter / drive / echo / tape only show while in use */
-    private fun insertChoices(current: Int): List<Pair<Int, String>> {
-        val out = mutableListOf(0 to "Off")
-        for ((g, ids) in Defs.insertGroups) for (id in ids) out.add(id to "$g  ·  ${Defs.inserts[id].name}")
-        if (current in Defs.legacyInserts) out.add(current to "Old  ·  ${Defs.inserts[current].name} (in use)")
-        return out
-    }
-
-    fun chooseInsert(t: Int, slot: Int, done: () -> Unit) {
-        val opts = insertChoices(project.tracks[t].insType[slot])
-        AlertDialog.Builder(this).setTitle("Track ${t + 1} insert ${if (slot == 0) "A" else "B"}")
-            .setSingleChoiceItems(opts.map { it.second }.toTypedArray(), opts.indexOfFirst { it.first == project.tracks[t].insType[slot] }) { d, w ->
-                project.setInsert(t, slot, opts[w].first); d.dismiss(); done() }
+    /** Airwindows effect picker: category, then effect (● = heavier on the CPU) */
+    fun chooseFx(title: String, current: Int, pick: (Int) -> Unit) {
+        val cats = Fx.categories
+        val curCat = Fx.all.getOrNull(current - 1)?.category
+        val items = listOf("Off") + cats.map { c -> "$c  (${Fx.usable.count { it.category == c }})" + if (c == curCat) "  ◀ ${Fx.name(current)}" else "" }
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems(items.toTypedArray()) { _, w ->
+                if (w == 0) { pick(0); view.invalidate(); return@setItems }
+                val list = Fx.usable.filter { it.category == cats[w - 1] }
+                AlertDialog.Builder(this).setTitle("$title · ${cats[w - 1]}")
+                    .setSingleChoiceItems(list.map { (if (it.heavy) "● " else "") + it.name + "  –  " + it.description }.toTypedArray(),
+                        list.indexOfFirst { it.index == current }) { d, k -> pick(list[k].index); d.dismiss(); view.invalidate() }
+                    .setNegativeButton("Back") { _, _ -> chooseFx(title, current, pick) }.show()
+            }
             .setNegativeButton("Cancel", null).show()
     }
 
-    fun chooseMasterFx(slot: Int, done: () -> Unit) {
-        val opts = insertChoices(project.mfxType[slot])
-        AlertDialog.Builder(this).setTitle("Master FX ${slot + 1}")
-            .setSingleChoiceItems(opts.map { it.second }.toTypedArray(), opts.indexOfFirst { it.first == project.mfxType[slot] }) { d, w ->
-                project.setMasterFx(slot, opts[w].first); d.dismiss(); done() }
-            .setNegativeButton("Cancel", null).show()
-    }
+    fun chooseInsert(t: Int, slot: Int, done: () -> Unit) =
+        chooseFx("Track ${t + 1} insert ${if (slot == 0) "A" else "B"}", project.tracks[t].insType[slot]) { project.setInsert(t, slot, it); done() }
+
+    fun chooseMasterFx(slot: Int, done: () -> Unit) =
+        chooseFx("Master FX ${slot + 1}", project.mfxType[slot]) { project.setMasterFx(slot, it); done() }
+
+    fun chooseSendFx(slot: Int, done: () -> Unit) =
+        chooseFx("Send ${if (slot == 0) "A (Dly sends)" else "B (Rev sends)"}", project.sendType[slot]) { project.setSendFx(slot, it); done() }
 
     fun chooseFxSlot(slot: Int, done: (Int) -> Unit) {
         val opts = listOf(-1 to "— empty —") + Defs.fxLib

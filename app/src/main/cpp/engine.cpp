@@ -23,7 +23,17 @@ Engine::Engine(float sampleRate) : sr(sampleRate) {
     for (float &m : master) m = 0.5f;
     master[MP_DLEVEL] = 0.6f; master[MP_RLEVEL] = 0.6f; master[MP_DRIVE] = 0.f; master[MP_VOLUME] = 0.8f;
     master[MP_CAMT] = 0.5f; master[MP_CSPEED] = 0.4f; master[MP_CKEY] = 0.f; master[MP_CMIX] = 0.f;
-    for (int i = 0; i < 4; ++i) master[MP_FX0 + i * 4 + 3] = 1.f;
+    // send effects: TapeDelay2 on A (track Dly sends), Galactic on B (track Rev sends), fully wet
+    {
+        const int a = awfx::find("TapeDelay2"), b = awfx::find("Galactic");
+        sendFx[0].setType(a); sendFx[1].setType(b);
+        for (int k = 0; k < kInsertControls; ++k) {
+            master[kSendParams[0][k]] = k < awfx::numParams(a) ? awfx::paramDefault(a, k) : 0.5f;
+            master[kSendParams[1][k]] = k < awfx::numParams(b) ? awfx::paramDefault(b, k) : 0.5f;
+        }
+        master[kSendParams[0][0]] = 0.45f; master[kSendParams[0][1]] = 0.4f; master[kSendParams[0][4]] = 0.2f;   // time, regen, flutter
+        master[kSendParams[1][3]] = 0.7f;                                                                           // bigness
+    }
     for (auto &f : fxOn) f.store(false);
     for (auto &v : lfoVal) v.store(0.f);
     std::memset(trackMod, 0, sizeof(trackMod)); std::memset(masterMod, 0, sizeof(masterMod));
@@ -40,7 +50,7 @@ Engine::~Engine() {
 void Engine::setSampleRate(float s) {
     sr = s;
     for (auto &tr : tracks) if (tr.mach) tr.mach->sr = sr;
-    delay.allocate(sr); reverb.init(sr);
+    for (auto &f : sendFx) f.prepare(sr);
     for (auto &tr : tracks) { tr.ins[0].prepare(sr); tr.ins[1].prepare(sr); }
     for (auto &m : mfx) m.prepare(sr);
     dcL.setLP(8.f, sr); dcR.setLP(8.f, sr);
@@ -536,18 +546,17 @@ void Engine::process(float *out, int frames) {
         const float sps = sr * 60.f / (bpm.load() * 4.f);
         const bool dub = fxOn[FX_DUB].load(std::memory_order_relaxed);
         const bool freeze = fxOn[FX_FREEZE].load(std::memory_order_relaxed);
-        {
-            fx::Echo::P ep;
-            ep.model = std::clamp((int)(mEff[MP_DMODEL] * ((float)fx::Echo::MODELS - .01f)), 0, fx::Echo::MODELS - 1);
-            ep.time = mEff[MP_DTIME]; ep.fb = dub ? std::max(mEff[MP_DFB], .8f) : mEff[MP_DFB];
-            ep.tone = mEff[MP_DTONE]; ep.wow = mEff[MP_DWOW]; ep.age = mEff[MP_DAGE];
-            ep.spread = mEff[MP_DSPREAD]; ep.drive = mEff[MP_DDRIVE];
-            delay.set(ep, sps);
+        // send effects: whole blocks (Dub throw feeds the mix into send A, Freeze stops new input to send B)
+        if (dub) for (int i = 0; i < n; ++i) { dlyL[i] += busL[i] * 0.35f; dlyR[i] += busR[i] * 0.35f; }
+        if (freeze) { std::memset(revL, 0, sizeof(float) * n); std::memset(revR, 0, sizeof(float) * n); }
+        for (int s2 = 0; s2 < 2; ++s2) {
+            float c[kInsertControls];
+            for (int k = 0; k < kInsertControls; ++k) c[k] = mEff[kSendParams[s2][k]];
+            if (sendFx[s2].type()) sendFx[s2].slot.process(s2 ? revL : dlyL, s2 ? revR : dlyR, n, c);
+            else { std::memset(s2 ? revL : dlyL, 0, sizeof(float) * n); std::memset(s2 ? revR : dlyR, 0, sizeof(float) * n); }
         }
         const float dlev = mEff[MP_DLEVEL] * 1.2f * (dub ? 1.4f : 1.f);
-        const float rfb = freeze ? 0.9995f : 0.7f + mEff[MP_RSIZE] * 0.28f;
-        const float rdamp = freeze ? 0.f : mEff[MP_RDAMP] * 0.6f;
-        const float rlev = mEff[MP_RLEVEL] * 1.5f;
+        const float rlev = mEff[MP_RLEVEL] * 1.2f;
         const float drv = 1.f + mEff[MP_DRIVE] * 6.f;
         const float vol = mEff[MP_VOLUME] * mEff[MP_VOLUME] * 1.25f;
         // compressor settings
@@ -593,10 +602,7 @@ void Engine::process(float *out, int frames) {
         const float ramp = 1.f / 256.f;
         float pk = peak.load(std::memory_order_relaxed) * 0.9f;
         for (int i = 0; i < n; ++i) {
-            float dl, dr;
-            delay.tick(dlyL[i] + (dub ? busL[i] * 0.35f : 0.f), dlyR[i] + (dub ? busR[i] * 0.35f : 0.f), dl, dr);
-            float rl, rr;
-            reverb.tick(freeze ? 0.f : revL[i], freeze ? 0.f : revR[i], rfb, rdamp, rl, rr);
+            const float dl = dlyL[i], dr = dlyR[i], rl = revL[i], rr = revR[i];
             float L = busL[i] + dl * dlev + rl * rlev;
             float R = busR[i] + dr * dlev + rr * rlev;
             L = dcL.hp(L); R = dcR.hp(R);
@@ -741,10 +747,7 @@ void Engine::process(float *out, int frames) {
                 L = mid + side; R = mid - side;
             }
             // ---- master FX chain (4 slots), processed per sample through a 1-sample block
-            if (mfx[0].type.load(std::memory_order_relaxed) | mfx[1].type.load(std::memory_order_relaxed) |
-                mfx[2].type.load(std::memory_order_relaxed) | mfx[3].type.load(std::memory_order_relaxed)) {
-                for (int s2 = 0; s2 < 4; ++s2) mfx[s2].process(&L, &R, 1, mEff + MP_FX0 + s2 * 4, mEff + 40 + s2 * 4);
-            }
+            for (int s2 = 0; s2 < 4; ++s2) mfx[s2].tick(L, R, mEff + MP_FX0 + s2 * 4, mEff + 40 + s2 * 4);
             // ---- pumping compressor (peak detector, smoothed gain reduction; optional key track)
             {
                 float x = keyTrack >= 0 ? keyBuf[i] : std::max(std::fabs(L), std::fabs(R));

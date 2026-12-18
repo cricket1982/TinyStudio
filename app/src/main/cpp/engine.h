@@ -1,7 +1,6 @@
 // TinyStudio - engine: sequencer hub, tracks, mod matrix, mixer, master FX
 #pragma once
 #include "arp.h"
-#include "fxdsp.h"
 #include "machines.h"
 #include "inserts.h"
 #include <atomic>
@@ -117,37 +116,6 @@ struct Track {
     arp::State arp;
 };
 
-struct Delay {
-    std::vector<float> bl, br; int w = 0; float len = 1000, target = 1000; OnePole tl, tr; float zl = 0, zr = 0;
-    void init(float sr) { bl.assign((int)(sr * 2.5f), 0.f); br.assign((int)(sr * 2.5f), 0.f); }
-    inline float read(std::vector<float> &b, float d) {
-        int n = (int)b.size(); float rp = (float)w - d; while (rp < 0) rp += n;
-        int i0 = (int)rp; float f = rp - i0; int i1 = (i0 + 1) % n;
-        return b[i0] + (b[i1] - b[i0]) * f;
-    }
-};
-
-struct Comb { std::vector<float> b; int i = 0; float store = 0;
-    inline float tick(float x, float fb, float damp) {
-        float o = b[i]; store = o * (1.f - damp) + store * damp; b[i] = x + store * fb; if (++i >= (int)b.size()) i = 0; return o; } };
-struct Allpass { std::vector<float> b; int i = 0;
-    inline float tick(float x) { float bo = b[i]; float o = -x + bo; b[i] = x + bo * 0.5f; if (++i >= (int)b.size()) i = 0; return o; } };
-
-struct Reverb {
-    Comb cl[4], cr[4]; Allpass al[2], ar[2];
-    void init(float sr) {
-        const int cs[4] = {1116, 1188, 1277, 1356}, as[2] = {556, 441};
-        float k = sr / 44100.f;
-        for (int i = 0; i < 4; ++i) { cl[i].b.assign((int)(cs[i] * k), 0.f); cr[i].b.assign((int)((cs[i] + 23) * k), 0.f); }
-        for (int i = 0; i < 2; ++i) { al[i].b.assign((int)(as[i] * k), 0.f); ar[i].b.assign((int)((as[i] + 23) * k), 0.f); }
-    }
-    inline void tick(float inL, float inR, float fb, float damp, float &oL, float &oR) {
-        float in = (inL + inR) * 0.04f; oL = 0; oR = 0;
-        for (int i = 0; i < 4; ++i) { oL += cl[i].tick(in, fb, damp); oR += cr[i].tick(in, fb, damp); }
-        for (int i = 0; i < 2; ++i) { oL = al[i].tick(oL); oR = ar[i].tick(oR); }
-    }
-};
-
 class Engine {
 public:
     explicit Engine(float sampleRate);
@@ -177,6 +145,7 @@ public:
     std::atomic<float> peak{0.f};
     std::atomic<float> compGR{0.f};      // dB of gain reduction
     Insert mfx[4];                       // master effects chain
+    Insert sendFx[2];                    // send effects (A: track Dly send, B: track Rev send)
     std::atomic<bool> fxOn[32];
     Lfo lfos[kLfos];
     std::atomic<float> lfoVal[kLfos];
@@ -247,7 +216,7 @@ private:
     Ev evs[kMaxEv]; int nev = 0;
     float tbufL[256], tbufR[256];
     float busL[256], busR[256], dlyL[256], dlyR[256], revL[256], revR[256];
-    fx::Echo delay; Reverb reverb; OnePole dcL, dcR;   // send delay = the character echo
+    OnePole dcL, dcR;
     // performance FX state
     std::vector<float> pbL, pbR; int pw = 0;
     int bufMode = -1, genMode = -1; bool prevOn[32] = {false};

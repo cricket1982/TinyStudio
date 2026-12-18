@@ -8,6 +8,7 @@ name: Build APK
 on:
   push:
     tags: ['v*']
+    branches: [main]      # every push to main builds too (APK saved as a run artifact)
   workflow_dispatch:
 
 permissions:

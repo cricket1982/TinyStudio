@@ -5,7 +5,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 
-/** Effects: the master chain (delay, reverb, 4 insert slots) and the performance FX pads with an XY filter. */
+/** Effects: the master chain (two Airwindows send effects, 4 Airwindows slots) and the performance FX pads with an XY filter. */
 class FxModule(s: StudioView) : Module(s) {
     override val title = "FX"
     override fun badge() = proj.mfxType.any { it > 0 } || fxState.any { it }
@@ -32,56 +32,44 @@ class FxModule(s: StudioView) : Module(s) {
             proj.master[i] = it; Native.setMaster(i, it) }
     }
 
-    private fun chain(c: Canvas, a: RectF, hdr: RectF) {
-        s.label(c, "Sends from MIX feed delay + reverb • the four slots process the whole mix in order", hdr.left, hdr.top + 3.3f * u, 1.8f, Theme.sub, Paint.Align.LEFT)
-        // widths: echo 1.6, reverb .75, four slots .9 each
-        val unit = a.width() / 5.95f
-        val slot0 = a.left + 2.35f * unit
-        run {
-            val r = RectF(a.left + .4f * u, a.top, a.left + 1.6f * unit - .4f * u, a.bottom)
-            s.panel(c, r, "Send echo", Theme.blue)
-            val model = Defs.echoModels[(proj.master[13] * (Defs.echoModels.size - .01f)).toInt().coerceIn(0, Defs.echoModels.size - 1)]
-            val half = r.width() / 2f
-            s.btn(c, RectF(r.left + .6f * u, r.top + 4f * u, r.left + half - .3f * u, r.top + 10f * u), "$model ▾", true, onCol = Theme.blue, ts = 2f, id = "ECHOM") {
-                app.pickFromList("Echo model", Defs.echoModels) { k -> proj.master[13] = (k + .5f) / Defs.echoModels.size; Native.setMaster(13, proj.master[13]); s.invalidate() }
-            }
-            val dub = fxState[8]
-            s.btn(c, RectF(r.left + half + .3f * u, r.top + 4f * u, r.right - .6f * u, r.top + 10f * u), "DUB THROW", dub, onCol = Theme.lock, ts = 1.9f, id = "ECHOT") {
-                setOn(8, !dub) }
-            val ks = listOf(0 to "Time", 1 to "Feedbk", 2 to "Tone", 3 to "Level", 14 to "Wow", 15 to "Age", 32 to "Spread", 33 to "Drive")
-            val kh = (r.bottom - r.top - 11f * u) / 3f
-            val kw = r.width() / 3f
-            for ((n, k) in ks.withIndex()) {
-                val kr = RectF(r.left + (n % 3) * kw, r.top + 11f * u + (n / 3) * kh, r.left + (n % 3 + 1) * kw, r.top + 11f * u + (n / 3 + 1) * kh)
-                mKnob(c, kr, k.first, Theme.blue, k.second)
-            }
-            s.label(c, s.fitText("Tape bends pitch when Time moves · Feedbk past 90% runs away", kw * 1.05f, 1.45f),
-                r.left + 2f * kw + kw / 2, r.top + 11f * u + 2.55f * kh, 1.45f, Theme.sub)
+    /** an effect slot: picker button on top, then its knobs in a grid */
+    private fun fxSlot(c: Canvas, r: RectF, title: String, col: Int, ty: Int, id: String, cols: Int, rows: Int,
+                       choose: () -> Unit, knobs: List<Pair<Int, String>>, extra: List<Pair<Int, String>> = emptyList()) {
+        s.panel(c, r, title, col)
+        s.btn(c, RectF(r.left + .6f * u, r.top + 4f * u, r.right - .6f * u, r.top + 10f * u), if (ty > 0) "${Fx.name(ty)} ▾" else "Off ▾", ty > 0, onCol = col, ts = 2.1f, id = id) { choose() }
+        val all = extra + knobs
+        if (ty == 0 && extra.isEmpty()) { s.label(c, "tap above to add an effect", r.centerX(), r.top + 20f * u, 1.8f, Theme.dim); return }
+        val kh = (r.bottom - r.top - 11f * u) / rows
+        val kw = r.width() / cols
+        for ((n, k) in all.withIndex()) {
+            val kr = RectF(r.left + (n % cols) * kw, r.top + 11f * u + (n / cols) * kh, r.left + (n % cols + 1) * kw, r.top + 11f * u + (n / cols + 1) * kh)
+            mKnob(c, kr, k.first, col, k.second)
         }
-        run {
-            val r = RectF(a.left + 1.6f * unit + .4f * u, a.top, slot0 - .4f * u, a.bottom)
-            s.panel(c, r, "Reverb", Theme.teal)
-            val kh = (r.height() - 4f * u) / 3f
-            for ((n, k) in listOf(4 to "Size", 5 to "Damp", 6 to "Level").withIndex())
-                mKnob(c, RectF(r.left, r.top + 3.5f * u + n * kh, r.right, r.top + 3.5f * u + (n + 1) * kh), k.first, Theme.teal, k.second)
+    }
+
+    private fun chain(c: Canvas, a: RectF, hdr: RectF) {
+        s.label(c, "Airwindows effects • track Dly sends feed send A, Rev sends feed send B • the four slots process the whole mix in order",
+            hdr.left, hdr.top + 3.3f * u, 1.8f, Theme.sub, Paint.Align.LEFT)
+        // widths: two sends 1.2 each, four slots .9 each
+        val unit = a.width() / 6f
+        val slot0 = a.left + 2.4f * unit
+        for (sl in 0..1) {
+            val r = RectF(a.left + sl * 1.2f * unit + .4f * u, a.top, a.left + (sl + 1) * 1.2f * unit - .4f * u, a.bottom)
+            val ty = proj.sendType[sl]
+            val knobs = (0 until Fx.numParams(ty)).map { Defs.sendParams[sl][it] to Fx.paramName(ty, it) }
+            val level = listOf((if (sl == 0) 3 else 6) to "Return")
+            val col = if (sl == 0) Theme.blue else Theme.teal
+            fxSlot(c, r, if (sl == 0) "Send A" else "Send B", col, ty, "SEND$sl", 3, 3, { app.chooseSendFx(sl) { s.invalidate() } }, knobs, level)
+            if (sl == 0) {   // dub throw: the whole mix into send A while held
+                val dub = fxState[8]
+                s.btn(c, RectF(r.right - 11f * u, r.top + .3f * u, r.right - .6f * u, r.top + 3.6f * u), "DUB THROW", dub, onCol = Theme.lock, ts = 1.6f, id = "ECHOT") { setOn(8, !dub) }
+            }
         }
         for (k in 0 until 4) {
             val r = RectF(slot0 + k * .9f * unit + .4f * u, a.top, slot0 + (k + 1) * .9f * unit - .4f * u, a.bottom)
-            s.panel(c, r, "Slot ${k + 1}", Theme.teal)
             val ty = proj.mfxType[k]
-            s.btn(c, RectF(r.left + .6f * u, r.top + 4f * u, r.right - .6f * u, r.top + 10f * u), Defs.inserts[ty].name, ty > 0, onCol = Theme.teal, ts = 2.1f, id = "MFX$k") {
-                app.chooseMasterFx(k) { s.invalidate() } }
-            if (ty == 0) { s.label(c, "tap above to add an effect", r.centerX(), r.top + 20f * u, 1.8f, Theme.dim); continue }
-            val kh = (r.bottom - r.top - 11f * u) / 4f
-            var n = 0
-            for (j in 0..6) {
-                val i = Defs.insIndex(k, j)
-                val name = proj.masterParamName(i)
-                if (name.isEmpty()) continue
-                val kr = RectF(r.left + (n % 2) * r.width() / 2, r.top + 11f * u + (n / 2) * kh, r.left + (n % 2 + 1) * r.width() / 2, r.top + 11f * u + (n / 2 + 1) * kh)
-                mKnob(c, kr, i, Theme.teal, name.substringAfter(' '))
-                n++
-            }
+            val knobs = (0 until Fx.numParams(ty)).map { j -> Defs.insIndex(k, j) to Fx.paramName(ty, j) }
+            fxSlot(c, r, "Slot ${k + 1}", Theme.teal, ty, "MFX$k", 2, 4, { app.chooseMasterFx(k) { s.invalidate() } }, knobs)
         }
     }
 
