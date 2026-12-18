@@ -603,7 +603,6 @@ void insertPicker(int cur, juce::PopupMenu &m, std::function<void(int)> pick) {
             if (awfx::numParams(i) > kInsertControls || cat != awfx::category(i)) continue;
             juce::PopupMenu::Item it(juce::String(awfx::heavy(i) ? "● " : "") + awfx::name(i));
             it.setTicked(cur == i).setAction([pick, i] { pick(i); });
-            it.description = awfx::description(i);
             sub.addItem(it);
             has |= cur == i;
         }
