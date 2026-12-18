@@ -1,6 +1,8 @@
 // TinyStudio plugin - engine/parameter definitions, ported from the Android app's Model.kt (Defs)
 #pragma once
 #include <juce_core/juce_core.h>
+#include "inserts.h"   // kInsertControls, kSendParams (engine)
+#include "awfx/awfx.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -89,33 +91,6 @@ inline const std::vector<std::pair<juce::String, std::vector<int>>> &machineGrou
 inline bool usesSample(int m) { return m == 9 || m == 11 || m == 20; }
 inline bool isPatchEngine(int m) { return m == SERGE || m == COMPLEX || m == SLOPES; }
 
-struct InsertDef { juce::String name; S params; F defaults; };
-inline const std::vector<InsertDef> &inserts() {
-    static const std::vector<InsertDef> v = {
-        {"Off", {}, {}}, {"Filter", {"Cutoff", "Reso", "Mode"}, {.6f, .3f, 0}}, {"Drive", {"Drive", "Tone", "Output"}, {.4f, .6f, .6f}},
-        {"Crush", {"Bits", "Rate"}, {.5f, .3f}}, {"Chorus", {"Rate", "Depth", "Delay"}, {.3f, .5f, .4f}}, {"Phaser", {"Rate", "Depth", "Feedbk"}, {.3f, .7f, .5f}},
-        {"Comp", {"Thresh", "Ratio", "Makeup"}, {.6f, .5f, .2f}}, {"EQ", {"Low", "Mid", "High"}, {.5f, .5f, .5f}}, {"Trem/Pan", {"Rate", "Depth", "Mode"}, {.5f, .6f, 0}},
-        {"Echo", {"Time", "Feedbk", "Tone"}, {.4f, .4f, .6f}}, {"Ring Mod", {"Freq"}, {.4f}}, {"Fold", {"Fold", "Symm"}, {.3f, .5f}},
-        {"Tape", {"Drive", "Wobble", "Tone"}, {.3f, .3f, .6f}}, {"Width", {"Width", "BassMono"}, {.6f, .5f}},
-        {"Tape Deck", {"Saturate", "Warmth", "Wow", "Flutter", "WowRate", "Age"}, {.3f, .4f, .3f, .25f, .4f, .15f}},
-        {"Reverb", {"Size", "Damp", "Level"}, {.5f, .4f, .3f}}, {"Sync Delay", {"Time", "Feedbk", "PingPong", "Tone", "Mod"}, {.4f, .4f, .6f, .6f, .1f}},
-        {"Auto Filter", {"Cutoff", "Reso", "EnvAmt", "LFORate", "LFODep", "Mode"}, {.35f, .45f, .75f, .3f, 0, 0}},
-        {"Transient", {"Attack", "Sustain", "Output"}, {.65f, .5f, .5f}}, {"Vinyl", {"Crackle", "Hiss", "Wear", "Warp"}, {.3f, .2f, .3f, .1f}},
-        {"Exciter", {"Freq", "Amount", "Air"}, {.5f, .3f, .2f}}, {"Gate", {"Thresh", "Release", "Range"}, {.3f, .3f, 1}},
-        {"Distortion", {"Type", "Drive", "Tone", "Bias", "Tight", "Output"}, {1.5f / 10.f, .4f, .6f, .5f, .15f, 1.f / 3.f}},
-        {"Dub Echo", {"Time", "Feedbk", "Tone", "Model", "Wear", "Spread"}, {5.5f / 14.f, .5f, .45f, .5f / 6.f, .35f, .6f}},
-        {"Spring", {"Decay", "Tone", "Drip", "Tension", "LowCut", "Drive"}, {.5f, .5f, .6f, .5f, .3f, .25f}},
-        {"Multi Filter", {"Type", "Cutoff", "Reso", "Drive", "Env", "EnvTime"}, {.05f, .55f, .3f, .1f, .5f, .3f}},
-    };
-    return v;
-}
-inline const std::vector<std::pair<juce::String, std::vector<int>>> &insertGroups() {
-    static const std::vector<std::pair<juce::String, std::vector<int>>> g = {
-        {"Drive", {22, 11, 3, 10}}, {"Filter / EQ", {25, 17, 7, 20}}, {"Delay / Space", {23, 16, 24, 15}},
-        {"Modulation", {4, 5, 8, 13}}, {"Dynamics", {6, 18, 21}}, {"Colour", {14, 19}}, {"Legacy", {1, 2, 9, 12}},
-    };
-    return g;
-}
 
 // ---------------------------------------------------------------- small formatters
 inline juce::String pick(const S &list, float v) { int i = juce::jlimit(0, (int)list.size() - 1, (int)(v * ((float)list.size() - .01f))); return list[(size_t)i]; }
@@ -136,56 +111,34 @@ inline const S &echoModels() { static S s{"Tape", "Space 2-head", "Space 3-head"
 inline const S &echoDivs() { static S s{"1/32", "1/16T", "1/16", "1/8T", "1/16.", "1/8", "1/4T", "1/8.", "1/4", "1/2T", "1/4.", "1/2", "1/2.", "1/1"}; return s; }
 inline const S &filterTypes() { static S s{"Ladder 24", "LP 12", "Band", "HP 12", "HP 24", "Notch", "Peak", "Comb +", "Comb -", "Vowel"}; return s; }
 
-inline int insIndex(int slot, int c) { return c == 6 ? 16 + slot * 4 + 3 : (c < 3 ? 16 + slot * 4 + c : 40 + slot * 4 + (c - 3)); }
+inline int insIndex(int slot, int c) { return c < 4 ? 16 + slot * 4 + c : 40 + slot * 4 + (c - 4); }
 /** inverse of insIndex: slot (first) and control (second), or {-1,-1} */
 inline std::pair<int, int> insSlot(int i, int slots) {
-    if (i >= 16 && i < 16 + slots * 4) { int s = (i - 16) / 4, j = (i - 16) % 4; return {s, j == 3 ? 6 : j}; }
-    if (i >= 40 && i < 40 + slots * 4) { int s = (i - 40) / 4, j = (i - 40) % 4; if (j == 3) return {-1, -1}; return {s, 3 + j}; }
+    if (i >= 16 && i < 16 + slots * 4) return {(i - 16) / 4, (i - 16) % 4};
+    if (i >= 40 && i < 40 + slots * 4) return {(i - 40) / 4, 4 + (i - 40) % 4};
     return {-1, -1};
 }
-inline juce::String insName(int ty, int c) {
-    if (ty <= 0) return {};
-    if (c == 6) return "Mix";
-    const auto &p = inserts()[(size_t)ty].params; return c < (int)p.size() ? p[(size_t)c] : juce::String();
-}
-inline float insDefault(int ty, int c) {
-    if (c == 6) return 1.f;
-    const auto &d = inserts()[(size_t)juce::jmax(0, ty)].defaults; return c < (int)d.size() ? d[(size_t)c] : .5f;
-}
-inline juce::String formatInsert(int ty, int c, float v) {
-    static const S syncDivs{"1/32", "1/16", "3/32", "1/8", "3/16", "1/4", "3/8", "1/2"};
-    if (c == 6) return pct(v) + "%";
-    if (ty == 22) switch (c) { case 0: return pick(distTypes(), v); case 1: return "+" + juce::String(juce::roundToInt(v * 48)) + "dB"; case 2: return hz(v, 900, 18000);
-                                case 3: return bip(v); case 4: return hz(v, 20, 900); default: return dbs(v * 36 - 12); }
-    if (ty == 23) switch (c) { case 0: return pick(echoDivs(), v); case 1: return juce::String(juce::roundToInt(v * 110)) + "%"; case 3: return pick(echoModels(), v);
-                                case 5: return v < .03f ? "Mono" : (v > .97f ? "Ping-pong" : pct(v) + "%"); default: return pct(v); }
-    if (ty == 24) switch (c) { case 3: return juce::String(juce::roundToInt((.022f + v * .05f) * 1000)) + "ms"; case 4: return hz(v, 60, 600); default: return pct(v); }
-    if (ty == 25) switch (c) { case 0: return pick(filterTypes(), v); case 1: return hz(v, 25, 18000); case 4: return bip(v);
-                                case 5: return juce::String(juce::roundToInt(20.0 * std::pow(45.0, (double)v))) + "ms"; default: return pct(v); }
-    if (ty == 1 && c == 2) return v < .33f ? "LP" : (v < .66f ? "BP" : "HP");
-    if (ty == 17 && c == 5) return v < .33f ? "LP" : (v < .66f ? "BP" : "HP");
-    if (ty == 8 && c == 2) return v < .5f ? "Trem" : "Pan";
-    if (ty == 7) return dbs((v - .5f) * 24);
-    if (ty == 18 && c < 2) return dbs((v - .5f) * 24);
-    if (ty == 9 && c == 0) return juce::String(juce::roundToInt(10.0 * std::pow(60.0, (double)v))) + "ms";
-    if (ty == 13 && c == 0) return juce::String(juce::roundToInt(v * 250)) + "%";
-    if (ty == 16 && c == 0) return syncDivs[(size_t)juce::jlimit(0, 7, (int)(v * 7.99f))];
-    if (ty == 14 && c == 4) return juce::String(0.15 * std::pow(2.5 / 0.15, (double)v), 2) + "Hz";
-    if (ty == 21 && c == 0) return juce::String(juce::roundToInt(-70.f + v * 70.f)) + "dB";
-    return pct(v);
+// ---- Airwindows effects (the engine's inserts, master slots and sends); 0 = off
+inline juce::String fxName(int ty) { return ty > 0 ? juce::String(awfx::name(ty)) : juce::String("Off"); }
+inline juce::String insName(int ty, int c) { return (ty > 0 && c < awfx::numParams(ty)) ? juce::String(awfx::paramName(ty, c)) : juce::String(); }
+inline float insDefault(int ty, int c, bool insert = true) { return (ty > 0 && c < awfx::numParams(ty)) ? awfx::paramDefault(ty, c, insert) : .5f; }
+inline juce::String formatInsert(int ty, int c, float v) { return ty > 0 ? juce::String(awfx::paramDisplay(ty, c, v)) : juce::String(); }
+/** master params holding the 8 controls of send A (Dly sends) and send B (Rev sends) */
+inline std::pair<int, int> sendSlot(int i) {
+    for (int s = 0; s < 2; ++s) for (int c = 0; c < kInsertControls; ++c) if (kSendParams[s][c] == i) return {s, c};
+    return {-1, -1};
 }
 
 inline const S &wtNames() { static S s{"Basic", "PWM", "Sync Saw", "Sync Sine", "Formant", "Vowels", "Harmonic", "Odd Build", "Saw Build", "Organ", "Bell", "FM 1:1", "FM 1:2", "FM 1:3", "Wavefold", "Drive",
     "Bit Saw", "Noise Spec", "Chebyshev", "Comb", "Reso Sweep", "Tilt", "PPG Steps", "Octaves", "Asym Pulse", "Phase Dist", "Choir", "Glass", "Metallic", "Gaps", "Drift", "Ring"}; return s; }
 inline const S &resNames() { static S s{"1/16", "1/32", "1/64"}; return s; }
-inline const S &trackParamNames() { static S s{"Level", "Pan", "Delay", "Reverb"}; return s; }
+inline const S &trackParamNames() { static S s{"Level", "Pan", "Send A", "Send B"}; return s; }
 inline const F &trackDefaults() { static F f{.75f, .5f, 0, 0}; return f; }
-inline const S &masterParams() { static S s{"DlyTime", "DlyFdbk", "DlyTone", "DlyLvl", "RevSize", "RevDamp", "RevLvl", "Drive", "Volume", "Comp", "Speed", "Key", "CmpMix", "DlyModel", "DlyWow", "DlyAge"}; return s; }
+inline const S &masterParams() { static S s{"DlyTime", "DlyFdbk", "DlyTone", "SendA Ret", "RevSize", "RevDamp", "SendB Ret", "Drive", "Volume", "Comp", "Speed", "Key", "CmpMix", "DlyModel", "DlyWow", "DlyAge"}; return s; }
 inline const F &masterDefaults() { static F f{5.5f / 14.f, .45f, .5f, .6f, .6f, .4f, .6f, 0, .8f, .5f, .4f, 0, 0, .5f / 6.f, .3f, .3f}; return f; }
 inline float masterDefault(int i) {
     if (i < (int)masterDefaults().size()) return masterDefaults()[(size_t)i];
     if (i == 32) return .6f; if (i == 33) return .2f;
-    if (i >= 16 && i < 32 && (i - 16) % 4 == 3) return 1.f;
     return .5f;
 }
 inline const S &lfoWaves() { static S s{"Sine", "Triangle", "Saw up", "Saw down", "Square", "S&H", "Random"}; return s; }

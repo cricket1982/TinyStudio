@@ -590,12 +590,24 @@ void enginePicker(UiState &ui, juce::PopupMenu &m, std::function<void()> after) 
     }
 }
 
+/** Airwindows effects by category (only those with up to 8 parameters, so every control is lockable; ● = heavier on CPU) */
 void insertPicker(int cur, juce::PopupMenu &m, std::function<void(int)> pick) {
     m.addItem("Off", true, cur == 0, [pick] { pick(0); });
-    for (auto &grp : insertGroups()) {
+    std::vector<std::string> cats;
+    for (int i = 1; i <= awfx::count(); ++i)
+        if (awfx::numParams(i) <= kInsertControls && std::find(cats.begin(), cats.end(), awfx::category(i)) == cats.end()) cats.push_back(awfx::category(i));
+    for (auto &cat : cats) {
         juce::PopupMenu sub;
-        for (int id : grp.second) sub.addItem(inserts()[(size_t)id].name, true, cur == id, [pick, id] { pick(id); });
-        m.addSubMenu(grp.first, sub);
+        bool has = false;
+        for (int i = 1; i <= awfx::count(); ++i) {
+            if (awfx::numParams(i) > kInsertControls || cat != awfx::category(i)) continue;
+            juce::PopupMenu::Item it(juce::String(awfx::heavy(i) ? "● " : "") + awfx::name(i));
+            it.setTicked(cur == i).setAction([pick, i] { pick(i); });
+            it.description = awfx::description(i);
+            sub.addItem(it);
+            has |= cur == i;
+        }
+        m.addSubMenu(cat, sub, true, nullptr, has);
     }
 }
 
@@ -651,7 +663,7 @@ public:
         for (int s = 0; s < 2; ++s) {
             auto c = std::make_unique<Choice>();
             c->label = s == 0 ? "Insert A" : "Insert B";
-            c->text = [this, s] { return inserts()[(size_t)ui.proc.extras[ui.track].insType[s]].name; };
+            c->text = [this, s] { return fxName(ui.proc.extras[ui.track].insType[s]); };
             c->build = [this, s](juce::PopupMenu &menu) { insertPicker(ui.proc.extras[ui.track].insType[s], menu, [this, s](int id) { ui.proc.setInsert(ui.track, s, id); }); };
             c->colour = theme::orange;
             addHeader(std::move(c), 130);
@@ -670,9 +682,8 @@ public:
         for (int s = 0; s < 2; ++s) {
             const int ty = ui.proc.extras[ui.track].insType[s];
             if (ty <= 0) continue;
-            auto g = std::make_unique<Group>(); g->title = juce::String(s == 0 ? "Insert A: " : "Insert B: ") + inserts()[(size_t)ty].name; g->accent = theme::orange;
-            for (int c = 0; c < (int)inserts()[(size_t)ty].params.size(); ++c) { auto k = trackKnob(ui, insIndex(s, c)); k->colour = theme::orange; g->add(std::move(k)); }
-            auto mix = trackKnob(ui, insIndex(s, 6)); mix->colour = theme::orange; g->add(std::move(mix));
+            auto g = std::make_unique<Group>(); g->title = juce::String(s == 0 ? "Insert A: " : "Insert B: ") + fxName(ty); g->accent = theme::orange;
+            for (int c = 0; c < juce::jmin(kInsertControls, awfx::numParams(ty)); ++c) { auto k = trackKnob(ui, insIndex(s, c)); k->colour = theme::orange; g->add(std::move(k)); }
             addGroup(std::move(g));
         }
         resized();
@@ -1028,25 +1039,33 @@ public:
     }
     void rebuild() {
         for (int s = 0; s < 4; ++s) sig[s] = ui.proc.mfxType[s];
+        for (int s = 0; s < 2; ++s) sig[4 + s] = ui.proc.sendType[s];
         groups.clear(); choices.clear();
-        auto d = std::make_unique<Group>(); d->title = "Send delay"; d->accent = theme::teal;
-        for (int i : {MP_DTIME, MP_DFB, MP_DTONE, MP_DMODEL, MP_DWOW, MP_DAGE, MP_DSPREAD, MP_DDRIVE, MP_DLEVEL}) d->add(masterKnob(ui, i));
-        addAndMakeVisible(*d); groups.push_back(std::move(d));
-        auto v = std::make_unique<Group>(); v->title = "Send reverb"; v->accent = theme::teal;
-        for (int i : {MP_RSIZE, MP_RDAMP, MP_RLEVEL}) v->add(masterKnob(ui, i));
-        addAndMakeVisible(*v); groups.push_back(std::move(v));
+        // the two send effects: A gets the tracks' Send A, B gets Send B
+        for (int s = 0; s < 2; ++s) {
+            auto c = std::make_unique<Choice>();
+            c->label = s == 0 ? "Send A" : "Send B";
+            c->text = [this, s] { return fxName(ui.proc.sendType[s]); };
+            c->build = [this, s](juce::PopupMenu &m) { insertPicker(ui.proc.sendType[s], m, [this, s](int id) { ui.proc.setSendFx(s, id); }); };
+            c->colour = theme::teal;
+            addAndMakeVisible(*c); choices.push_back(std::move(c));
+            const int ty = ui.proc.sendType[s];
+            auto g = std::make_unique<Group>(); g->title = juce::String(s == 0 ? "Send A: " : "Send B: ") + fxName(ty); g->accent = theme::teal;
+            g->add(masterKnob(ui, s == 0 ? MP_DLEVEL : MP_RLEVEL));
+            for (int k = 0; k < juce::jmin(kInsertControls, awfx::numParams(ty)); ++k) g->add(masterKnob(ui, kSendParams[s][k]));
+            addAndMakeVisible(*g); groups.push_back(std::move(g));
+        }
         for (int s = 0; s < 4; ++s) {
             auto c = std::make_unique<Choice>();
             c->label = "Master FX " + juce::String(s + 1);
-            c->text = [this, s] { return inserts()[(size_t)ui.proc.mfxType[s]].name; };
+            c->text = [this, s] { return fxName(ui.proc.mfxType[s]); };
             c->build = [this, s](juce::PopupMenu &m) { insertPicker(ui.proc.mfxType[s], m, [this, s](int id) { ui.proc.setMasterFx(s, id); }); };
             c->colour = theme::orange;
             addAndMakeVisible(*c); choices.push_back(std::move(c));
             const int ty = ui.proc.mfxType[s];
             if (ty <= 0) continue;
-            auto g = std::make_unique<Group>(); g->title = "FX " + juce::String(s + 1) + ": " + inserts()[(size_t)ty].name; g->accent = theme::orange;
-            for (int k = 0; k < (int)inserts()[(size_t)ty].params.size(); ++k) { auto kn = masterKnob(ui, insIndex(s, k)); kn->colour = theme::orange; g->add(std::move(kn)); }
-            auto mix = masterKnob(ui, insIndex(s, 6)); mix->colour = theme::orange; g->add(std::move(mix));
+            auto g = std::make_unique<Group>(); g->title = "FX " + juce::String(s + 1) + ": " + fxName(ty); g->accent = theme::orange;
+            for (int k = 0; k < juce::jmin(kInsertControls, awfx::numParams(ty)); ++k) { auto kn = masterKnob(ui, insIndex(s, k)); kn->colour = theme::orange; g->add(std::move(kn)); }
             addAndMakeVisible(*g); groups.push_back(std::move(g));
         }
         resized();
@@ -1064,6 +1083,7 @@ public:
     void paint(juce::Graphics &g) override { g.fillAll(theme::bg); }
     void tick() override {
         bool changed = false; for (int s = 0; s < 4; ++s) changed |= sig[s] != ui.proc.mfxType[s];
+        for (int s = 0; s < 2; ++s) changed |= sig[4 + s] != ui.proc.sendType[s];
         if (changed) rebuild();
         repaint();
         for (auto &c : choices) c->repaint();
@@ -1072,7 +1092,7 @@ public:
 private:
     std::vector<std::unique_ptr<Group>> groups;
     std::vector<std::unique_ptr<Choice>> choices;
-    int sig[4] = {-1, -1, -1, -1};
+    int sig[6] = {-1, -1, -1, -1, -1, -1};
     int groupsBottom = 300;
 };
 

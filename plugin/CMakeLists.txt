@@ -35,6 +35,18 @@ else()
   target_compile_options(ts_plaits PRIVATE -O3 -ffast-math -w)
 endif()
 
+# ------------------------------------------------------------------ Airwindows (Chris Johnson, MIT): every insert / master / send effect
+include(${ENGINE_DIR}/third_party/airwindows/airwindows.cmake)
+add_library(ts_airwindows STATIC ${AIRWINDOWS_SOURCES} ${ENGINE_DIR}/awfx/awfx.cpp)
+target_include_directories(ts_airwindows PUBLIC ${ENGINE_DIR})
+target_compile_definitions(ts_airwindows PRIVATE _USE_MATH_DEFINES)
+set_target_properties(ts_airwindows PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+  target_compile_options(ts_airwindows PRIVATE /O2 /w /bigobj)
+else()
+  target_compile_options(ts_airwindows PRIVATE -O2 -w)
+endif()
+
 # ------------------------------------------------------------------ the plugin
 juce_add_plugin(TinyStudio
   COMPANY_NAME "cricket1982"
@@ -71,7 +83,7 @@ target_compile_definitions(TinyStudio PUBLIC
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_USE_MP3AUDIOFORMAT=1 JUCE_DISPLAY_SPLASH_SCREEN=0
   JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0)
-target_link_libraries(TinyStudio PRIVATE ts_plaits juce::juce_audio_utils juce::juce_audio_formats
+target_link_libraries(TinyStudio PRIVATE ts_plaits ts_airwindows juce::juce_audio_utils juce::juce_audio_formats
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
 
 if(MINGW)
@@ -88,7 +100,7 @@ if(TS_BUILD_TESTS)
     ${ENGINE_DIR}/engine.cpp ${ENGINE_DIR}/plaitsx.cpp)
   target_include_directories(TinyStudioTest PRIVATE ${ENGINE_DIR} Source)
   target_compile_definitions(TinyStudioTest PRIVATE JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_USE_MP3AUDIOFORMAT=1)
-  target_link_libraries(TinyStudioTest PRIVATE ts_plaits juce::juce_audio_utils juce::juce_audio_formats juce::juce_recommended_config_flags)
+  target_link_libraries(TinyStudioTest PRIVATE ts_plaits ts_airwindows juce::juce_audio_utils juce::juce_audio_formats juce::juce_recommended_config_flags)
   if(MINGW)
     target_link_options(TinyStudioTest PRIVATE -static -static-libgcc -static-libstdc++)
   endif()

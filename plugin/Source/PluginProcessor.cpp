@@ -69,9 +69,7 @@ void TinyStudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) 
             delete tr.mach;
             tr.mach = makeMachine(extras[t].machine, (float)sampleRate, &tr.slot);
             tr.machineId = extras[t].machine;
-            for (int s = 0; s < 2; ++s) tr.ins[s].ensureFor(extras[t].insType[s]);
         }
-        for (int s = 0; s < 4; ++s) eng->mfx[s].ensureFor(mfxType[s]);
     }
     interleaved.assign((size_t)juce::jmax(64, samplesPerBlock) * 2, 0.f);
     pendingOffs.clear(); pendingOffs.reserve(512);
@@ -225,21 +223,30 @@ void TinyStudioProcessor::applyPatch(int t, int k) {
     for (auto &kv : presets(m)[(size_t)k]) setParam(t, kv.first, kv.second);
 }
 
+static int usableFx(int type) { type = juce::jlimit(0, awfx::count(), type); return awfx::numParams(type) <= kInsertControls ? type : 0; }
+
 void TinyStudioProcessor::setInsert(int t, int slot, int type, bool applyDefaults) {
-    type = juce::jlimit(0, INS_COUNT - 1, type);
+    type = usableFx(type);
     extras[t].insType[slot] = type;
-    if (applyDefaults) for (int c = 0; c <= 6; ++c) setParam(t, insIndex(slot, c), insDefault(type, c));
-    eng->tracks[t].ins[slot].ensureFor(type);
-    eng->tracks[t].ins[slot].type.store(type);
+    if (applyDefaults) for (int c = 0; c < kInsertControls; ++c) setParam(t, insIndex(slot, c), insDefault(type, c));
+    eng->tracks[t].ins[slot].setType(type);
 }
 
 void TinyStudioProcessor::setMasterFx(int slot, int type, bool applyDefaults) {
-    type = juce::jlimit(0, INS_COUNT - 1, type);
+    type = usableFx(type);
     mfxType[slot] = type;
-    if (applyDefaults) for (int c = 0; c <= 6; ++c) eng->master[insIndex(slot, c)] = insDefault(type, c);
-    eng->mfx[slot].ensureFor(type);
-    eng->mfx[slot].type.store(type);
+    if (applyDefaults) for (int c = 0; c < kInsertControls; ++c) eng->master[insIndex(slot, c)] = insDefault(type, c);
+    eng->mfx[slot].setType(type);
 }
+
+void TinyStudioProcessor::setSendFx(int slot, int type, bool applyDefaults) {
+    type = usableFx(type);
+    sendType[slot] = type;
+    if (applyDefaults) for (int c = 0; c < kInsertControls; ++c) eng->master[kSendParams[slot][c]] = insDefault(type, c, false);
+    eng->sendFx[slot].setType(type);
+}
+
+int TinyStudioProcessor::fxByName(const juce::var &v) { return v.isString() ? usableFx(awfx::find(v.toString().toStdString())) : 0; }
 
 juce::String TinyStudioProcessor::paramName(int t, int i) const {
     const int m = extras[t].machine;
@@ -260,6 +267,8 @@ juce::String TinyStudioProcessor::formatParam(int t, int i, float v) const {
     return formatInsert(extras[t].insType[sc.first], sc.second, v);
 }
 juce::String TinyStudioProcessor::masterParamName(int i) const {
+    auto ss = sendSlot(i);
+    if (ss.first >= 0) { auto n = insName(sendType[ss.first], ss.second); return n.isEmpty() ? n : juce::String(ss.first == 0 ? "SendA " : "SendB ") + n; }
     if (i < (int)masterParams().size()) return masterParams()[(size_t)i];
     if (i == 32) return "DlySpread";
     if (i == 33) return "DlyDrive";
@@ -269,11 +278,15 @@ juce::String TinyStudioProcessor::masterParamName(int i) const {
     return n.isEmpty() ? n : "FX" + juce::String(sc.first + 1) + " " + n;
 }
 float TinyStudioProcessor::masterParamDefault(int i) const {
+    auto ss = sendSlot(i);
+    if (ss.first >= 0) return insDefault(sendType[ss.first], ss.second, false);
     if (i < 16 || i == 32 || i == 33) return masterDefault(i);
     auto sc = insSlot(i, 4);
     return sc.first < 0 ? .5f : insDefault(mfxType[sc.first], sc.second);
 }
 juce::String TinyStudioProcessor::formatMasterParam(int i, float v) const {
+    auto ss = sendSlot(i);
+    if (ss.first >= 0) return formatInsert(sendType[ss.first], ss.second, v);
     if (i < 16 || i == 32 || i == 33) return formatMaster(i, v);
     auto sc = insSlot(i, 4);
     return sc.first < 0 ? pct(v) : formatInsert(mfxType[sc.first], sc.second, v);
@@ -453,6 +466,7 @@ void TinyStudioProcessor::initProject() {
     }
     for (int i = 0; i < kMasterParams; ++i) e.master[i] = masterDefault(i);
     for (int s = 0; s < 4; ++s) setMasterFx(s, 0);
+    defaultSends();
     for (auto &L : e.lfos) { L.wave = 0; L.rate = .4f; L.sync = true; L.retrig = false; for (int d = 0; d < 3; ++d) { L.dest[d] = -1; L.depth[d] = 0; } }
     e.songLen.store(0); e.songMode.store(false); e.songLoop.store(true);
     for (auto &f : e.fxOn) f.store(false);
@@ -484,7 +498,7 @@ juce::var TinyStudioProcessor::toJson() const {
         auto *j = new DynamicObject();
         j->setProperty("machine", x.machine);
         j->setProperty("mute", tr.mute.load()); j->setProperty("solo", tr.solo.load());
-        j->setProperty("ins", arr({x.insType[0], x.insType[1]}));
+        { juce::Array<juce::var> a; for (int s = 0; s < 2; ++s) a.add(fxName(x.insType[s])); j->setProperty("insFx", a); }
         juce::Array<var> pa; for (int i = 0; i < kTrackParams; ++i) pa.add((double)tr.base[i]); j->setProperty("params", pa);
         if (x.samplePath.isNotEmpty()) { j->setProperty("samplePath", x.samplePath); j->setProperty("sampleName", juce::File(x.samplePath).getFileName()); }
         juce::Array<var> sl; for (int s : x.slices) sl.add(s); j->setProperty("slices", sl);
@@ -543,7 +557,8 @@ juce::var TinyStudioProcessor::toJson() const {
     }
     o->setProperty("lfos", la);
     o->setProperty("destStride", DEST_STRIDE);
-    o->setProperty("mfx", arr({mfxType[0], mfxType[1], mfxType[2], mfxType[3]}));
+    { juce::Array<juce::var> a; for (int s = 0; s < 4; ++s) a.add(fxName(mfxType[s])); o->setProperty("mfxFx", a); }
+    { juce::Array<juce::var> a; for (int s = 0; s < 2; ++s) a.add(fxName(sendType[s])); o->setProperty("sendFx", a); }
     o->setProperty("masterVer", 2);
     auto *pl = new DynamicObject();
     pl->setProperty("followHost", followHost.load()); pl->setProperty("midiOut", midiOut.load()); pl->setProperty("selTrack", uiStepTrack.load());
@@ -567,7 +582,10 @@ void TinyStudioProcessor::fromJson(const juce::var &o) {
     if (auto *prm = params.getParameter("swing")) prm->setValueNotifyingHost(prm->convertTo0to1((float)juce::jlimit(50.0, 75.0, num(o["swing"], 50))));
     if (auto *m = o["master"].getArray()) for (int i = 0; i < juce::jmin(m->size(), kMasterParams); ++i) e.master[i] = (float)(double)(*m)[i];
     if ((int)num(o["masterVer"], 1) < 2) for (int i = 9; i < kMasterParams; ++i) e.master[i] = masterDefault(i);
-    if (auto *m = o["mfx"].getArray()) for (int s = 0; s < juce::jmin(4, m->size()); ++s) setMasterFx(s, (int)(*m)[s], false);
+    for (int s = 0; s < 4; ++s) setMasterFx(s, 0, false);
+    if (auto *m = o["mfxFx"].getArray()) for (int s = 0; s < juce::jmin(4, m->size()); ++s) setMasterFx(s, fxByName((*m)[s]), false);
+    if (auto *m = o["sendFx"].getArray()) { for (int s = 0; s < juce::jmin(2, m->size()); ++s) setSendFx(s, fxByName((*m)[s]), false); }
+    else defaultSends();   // older projects: their delay/reverb settings don't fit the new sends
     const int stride = (int)num(o["destStride"], 16);
     if (auto *ta = o["tracks"].getArray()) {
         for (int t = 0; t < juce::jmin(ta->size(), kTracks); ++t) {
@@ -576,7 +594,8 @@ void TinyStudioProcessor::fromJson(const juce::var &o) {
             setMachine(t, juce::jlimit(0, M_COUNT - 1, (int)num(j["machine"], 0)), false);
             tr.mute.store((bool)j.getProperty("mute", false)); tr.solo.store((bool)j.getProperty("solo", false));
             if (auto *p = params.getParameter("mute" + juce::String(t + 1))) p->setValueNotifyingHost(tr.mute.load() ? 1.f : 0.f);
-            if (auto *ins = j["ins"].getArray()) for (int s = 0; s < juce::jmin(2, ins->size()); ++s) setInsert(t, s, (int)(*ins)[s], false);
+            for (int s = 0; s < 2; ++s) setInsert(t, s, 0, false);
+            if (auto *ins = j["insFx"].getArray()) for (int s = 0; s < juce::jmin(2, ins->size()); ++s) setInsert(t, s, fxByName((*ins)[s]), false);
             if (auto *pa = j["params"].getArray()) for (int i = 0; i < juce::jmin(pa->size(), kTrackParams); ++i) setParam(t, i, (float)(double)(*pa)[i]);
             if (auto *ms = j["modSrc"].getArray()) for (int k = 0; k < juce::jmin(kModSlots, ms->size()); ++k) tr.modSrc[k] = juce::jlimit(0, MS_COUNT - 1, (int)(*ms)[k]);
             if (auto *md = j["modDst"].getArray()) for (int k = 0; k < juce::jmin(kModSlots, md->size()); ++k) tr.modDst[k] = juce::jlimit(-1, kModDestMax - 1, (int)(*md)[k]);
@@ -709,3 +728,10 @@ void TinyStudioProcessor::newProject() {
 }
 
 juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter() { return new TinyStudioProcessor(); }
+
+void TinyStudioProcessor::defaultSends() {
+    setSendFx(0, awfx::find("TapeDelay2"), true);
+    setSendFx(1, awfx::find("Galactic"), true);
+    eng->master[kSendParams[0][0]] = .45f; eng->master[kSendParams[0][1]] = .4f; eng->master[kSendParams[0][4]] = .2f;
+    eng->master[kSendParams[1][3]] = .7f;
+}

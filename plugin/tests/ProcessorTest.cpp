@@ -135,13 +135,15 @@ int main(int argc, char **argv) {
     {
         auto &eng = p.engine();
         p.setMachine(5, defs::PLAITS); p.setParam(5, 3, .123f);
-        p.setInsert(1, 0, 22);
+        const int galactic = awfx::find("Galactic"), tape = awfx::find("TapeDelay2"), chorus = awfx::find("Chorus");
+        p.setInsert(1, 0, galactic);
         Step &s = eng.patterns[2].steps[4][7]; s.on = 1; s.prob = 33; s.cond = 12; s.ratchet = 3; s.micro = -5; s.lock[6] = .77f; s.lprob = 40; s.lflags = 1;
         eng.patterns[2].length[4] = 23; eng.patterns[2].res[4] = 1;
         eng.tracks[3].modSrc[2] = MS_GLFO1 + 1; eng.tracks[3].modDst[2] = 5;
         eng.lfos[1].dest[0] = 3 * defs::DEST_STRIDE + 6; eng.lfos[1].depth[0] = .4f;
         eng.songPat[0] = 2; eng.songRep[0] = 3; eng.songPat[1] = 0; eng.songRep[1] = 1; eng.songLen.store(2);
-        p.setMasterFx(1, 23);
+        p.setMasterFx(1, tape);
+        p.setSendFx(1, chorus);
         p.setRoute(6, 1);
         p.selectPattern(3);
         MemoryBlock st; p.getStateInformation(st);
@@ -152,7 +154,7 @@ int main(int argc, char **argv) {
         check(r.on && r.prob == 33 && r.cond == 12 && r.ratchet == 3 && r.micro == -5 && std::abs(r.lock[6] - .77f) < 1e-4 && r.lprob == 40 && r.lflags == 1, "state: step, chance, condition, ratchet, micro, p-lock restored");
         check(eng.patterns[2].length[4] == 23 && eng.patterns[2].res[4] == 1, "state: length + resolution restored");
         check(p.extras[5].machine == defs::PLAITS && std::abs(p.getParam(5, 3) - .123f) < 1e-4, "state: engine + knob restored");
-        check(p.extras[1].insType[0] == 22 && p.mfxType[1] == 23, "state: inserts + master FX restored");
+        check(p.extras[1].insType[0] == galactic && p.mfxType[1] == tape && p.sendType[1] == chorus, "state: inserts, master FX + send FX restored (Airwindows, by name)");
         check(eng.tracks[3].modSrc[2] == MS_GLFO1 + 1 && eng.tracks[3].modDst[2] == 5, "state: mod matrix restored");
         check(eng.lfos[1].dest[0] == 3 * defs::DEST_STRIDE + 6 && std::abs(eng.lfos[1].depth[0] - .4f) < 1e-4, "state: LFO restored");
         check(eng.songLen.load() == 2 && eng.songPat[0] == 2 && eng.songRep[0] == 3 && !eng.songMode.load(), "state: song rows kept, song mode off");
@@ -232,7 +234,7 @@ int main(int argc, char **argv) {
         auto &eng = p.engine();
         for (int i = 0; i < 16; ++i) { auto &s = eng.patterns[0].steps[6][i]; if (i % 3 == 0) { s.on = 1; s.prob = (uint8_t)(30 + i * 4); s.note = (uint8_t)(48 + i); } }
         eng.patterns[0].steps[2][5].lock[1] = .2f; eng.patterns[0].steps[2][6].cond = 12; eng.patterns[0].steps[2][10].ratchet = 3;
-        p.setInsert(2, 0, 23);
+        p.setInsert(2, 0, awfx::find("Galactic"));
         head.ppq = 2.25; head.playing = true; for (int i = 0; i < 20; ++i) block();
         std::unique_ptr<TinyStudioEditor> ed(dynamic_cast<TinyStudioEditor *>(p.createEditor()));
         ed->setSize(1280, 820);

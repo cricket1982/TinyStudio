@@ -47,12 +47,16 @@ public:
     Engine &engine() { return *eng; }
     TrackExtras extras[kTracks];
     int mfxType[4] = {0, 0, 0, 0};
+    int sendType[2] = {0, 0};      // Airwindows effect on send A / send B
     juce::AudioProcessorValueTreeState params;
 
     void setMachine(int t, int machine, bool applyDefaults = true);
     void applyPatch(int t, int k);
     void setInsert(int t, int slot, int type, bool applyDefaults = true);
     void setMasterFx(int slot, int type, bool applyDefaults = true);
+    void setSendFx(int slot, int type, bool applyDefaults = true);
+    void defaultSends();
+    static int fxByName(const juce::var &v);
     void setParam(int t, int i, float v) { eng->setParam(t, i, v); }
     float getParam(int t, int i) const { return eng->tracks[t].base[i]; }
     juce::String paramName(int t, int i) const;
