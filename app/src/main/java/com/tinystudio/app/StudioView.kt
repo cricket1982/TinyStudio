@@ -27,6 +27,9 @@ object Theme {
     const val lock = 0xFFFFD34D.toInt()
     const val accent = 0xFF3D7BFF.toInt()
     const val tab = 0xFFDADDE3.toInt()
+    /** TinyStudio's own colour (badge, page tabs, icon) so it never looks like TinyWorkshop's amber */
+    const val studio = 0xFF2F5FE0.toInt()
+    const val studioTab = 0xFF8FB0FF.toInt()
     const val green = 0xFF6FE07A.toInt()
     const val red = 0xFFFF5050.toInt()
     const val blue = 0xFF5AA9FF.toInt()
@@ -350,10 +353,15 @@ class StudioView(val app: MainActivity) : View(app) {
     private fun drawTop(c: Canvas) {
         val w = width.toFloat()
         // row 1: transport, tempo, modules, menu
-        val row1 = listOf("PLAY" to 9f, "BPM" to 9f, "SW" to 8f, "|" to 1.2f) +
+        val row1 = listOf("APP" to 8f, "PLAY" to 9f, "BPM" to 9f, "SW" to 8f, "|" to 1.2f) +
             modules.indices.map { "M$it" to 7f } + listOf("|" to 1.2f, "MENU" to 7.5f)
         layoutRow(row1, u, 7.2f * u, w) { id, r ->
             when {
+                id == "APP" -> {   // which app this is, in its own colour (TinyWorkshop is amber)
+                    fill.color = Theme.studio; c.drawRoundRect(r, .8f * u, .8f * u, fill)
+                    label(c, "STUDIO", r.centerX(), r.centerY() - .2f * u, 2.1f, Color.WHITE)
+                    label(c, "groovebox", r.centerX(), r.centerY() + 2.1f * u, 1.4f, 0xFFD5E0FF.toInt())
+                }
                 id == "PLAY" -> btn(c, r, if (playing) "■ STOP" else "▶ PLAY", playing, onCol = Theme.green) { togglePlay() }
                 id == "BPM" -> {
                     btn(c, r, "${(proj.bpm * 10).roundToInt() / 10f} BPM")
@@ -370,7 +378,7 @@ class StudioView(val app: MainActivity) : View(app) {
                 id.startsWith("M") && id != "MENU" -> {
                     val i = id.substring(1).toInt()
                     val m = modules[i]
-                    btn(c, r, m.title + if (m.badge()) " ●" else "", i == current, onCol = Theme.tab, ts = 2.1f) { switchTo(i) }
+                    btn(c, r, m.title + if (m.badge()) " ●" else "", i == current, onCol = Theme.studioTab, ts = 2.1f) { switchTo(i) }
                 }
                 id == "MENU" -> btn(c, r, "☰ MENU") { app.mainMenu() }
             }
