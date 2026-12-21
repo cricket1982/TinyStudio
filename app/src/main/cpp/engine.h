@@ -147,6 +147,8 @@ public:
     std::atomic<bool> fxOn[32];
     Lfo lfos[kLfos];
     std::atomic<float> lfoVal[kLfos];
+    std::atomic<float> lfoPhase[kLfos];   // position in the cycle 0..1, for the LFO page
+    float masterEff(int i) const { return mEff[i]; }
     std::atomic<float> fxX{0.5f}, fxY{0.2f};
 
     // song mode

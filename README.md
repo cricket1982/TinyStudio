@@ -112,3 +112,9 @@ Only effects with up to 8 parameters are offered, so every parameter of every ef
 - Projects saved before this keep their sounds and patterns, but their old built-in inserts and master FX start empty (the app says so when it loads one).
 
 `app/src/main/cpp/third_party/airwindows` comes from Paul Walker's airwin2rack (MIT); `tools/gen_airwindows.py` regenerates it. `app/src/main/cpp/awfx` is the host that runs them.
+
+## LFO fixes (v0.10)
+- SYNC LFOs now run at their tempo division while the transport is stopped too (they used to fall back to an unrelated free rate, so what you heard didn't match the label).
+- RETRIG now works in SYNC mode as well as FREE, and listens to the first track among the LFO's destinations (not only destination 1).
+- The LFO page draws the wave with a moving playhead (recent history for S&H / random), and each destination shows a bar: the tick is where its knob is set, the bar is what it is receiving right now, and it turns red when the modulation is pushing it against the end of its range.
+- Note: drum engines read their sound settings when each hit starts, so an LFO on a drum's sound knobs changes hit by hit. Level, pan, sends, inserts and the synth engines follow it continuously.

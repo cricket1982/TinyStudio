@@ -34,6 +34,7 @@ object Native {
     )
     /** chance + condition for a step's p-locks; flags bit0 = roll each lock separately, bit1 = lock-only step */
     @JvmStatic external fun setArp(t: Int, on: Int, mode: Int, rate: Int, oct: Int, gate: Int, ramp: Int, reps: Int, hold: Int)
+    @JvmStatic external fun lfoView(out: FloatArray)
     @JvmStatic external fun setStepLockRules(p: Int, t: Int, i: Int, lprob: Int, lcond: Int, lflags: Int)
     @JvmStatic external fun setLock(pattern: Int, track: Int, step: Int, param: Int, value: Float)
     @JvmStatic external fun setLength(pattern: Int, track: Int, len: Int)

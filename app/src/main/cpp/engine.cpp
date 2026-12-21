@@ -35,6 +35,7 @@ Engine::Engine(float sampleRate) : sr(sampleRate) {
     }
     for (auto &f : fxOn) f.store(false);
     for (auto &v : lfoVal) v.store(0.f);
+    for (auto &v : lfoPhase) v.store(0.f);
     std::memset(trackMod, 0, sizeof(trackMod)); std::memset(masterMod, 0, sizeof(masterMod));
     for (int i = 0; i < kMasterParams; ++i) mEff[i] = master[i];
     for (auto &tr : tracks) std::memcpy(tr.eff, tr.active, sizeof(tr.eff));
@@ -405,19 +406,25 @@ void Engine::runLfos(int n) {
         Lfo &L = lfos[k];
         bool used = false;
         for (int d = 0; d < 3; ++d) used |= L.dest[d] >= 0 && L.depth[d] != 0.f;
-        double total;
-        if (L.sync && play) {
-            double div = kDivSteps[std::clamp((int)(L.rate * 8.99f), 0, 8)];
-            total = songPos / div;
-        } else {
-            float hz = expo(L.rate, 0.02f, 20.f);
-            if (L.retrig) {
-                int dt = L.dest[0] >= 0 && L.dest[0] < kTracks * kDestStride ? L.dest[0] / kDestStride : -1;
-                if (dt >= 0) { int c = tracks[dt].trigCount.load(std::memory_order_relaxed); if (c != L.lastTrig) { L.lastTrig = c; L.phase = std::floor(L.phase) + 1.0; } }
-            }
-            L.phase += hz * n / sr;
-            total = L.phase;
+        // RETRIG: a new note on the first track among the destinations restarts the cycle (sync or free)
+        bool restarted = false;
+        if (L.retrig) {
+            int dt = -1;
+            for (int d = 0; d < 3 && dt < 0; ++d) if (L.dest[d] >= 0 && L.dest[d] < kTracks * kDestStride) dt = L.dest[d] / kDestStride;
+            if (dt >= 0) { int c = tracks[dt].trigCount.load(std::memory_order_relaxed); if (c != L.lastTrig) { L.lastTrig = c; L.phase = std::floor(L.phase) + 1.0; restarted = true; } }
         }
+        (void)restarted;
+        double total;
+        if (L.sync) {
+            // synced rates always follow the tempo: locked to the song position while playing
+            // (unless RETRIG owns the phase), and still running at the tempo rate while stopped
+            const double div = kDivSteps[std::clamp((int)(L.rate * 8.99f), 0, 8)];
+            if (play && !L.retrig) L.phase = songPos / div;
+            else L.phase += (double)bpm.load() / 60.0 * 4.0 * n / sr / div;
+        } else {
+            L.phase += expo(L.rate, 0.02f, 20.f) * n / sr;
+        }
+        total = L.phase;
         long long cyc = (long long)std::floor(total);
         float f = (float)(total - (double)cyc);
         if (cyc != L.cycle) { L.cycle = cyc; L.shPrev = L.sh; L.sh = rng.next(); }
@@ -432,6 +439,7 @@ void Engine::runLfos(int n) {
             default: { float sm = f * f * (3.f - 2.f * f); v = L.shPrev + (L.sh - L.shPrev) * sm; }
         }
         lfoVal[k].store(v, std::memory_order_relaxed);
+        lfoPhase[k].store(f, std::memory_order_relaxed);
         if (!used) continue;
         for (int d = 0; d < 3; ++d) {
             int dst = L.dest[d];

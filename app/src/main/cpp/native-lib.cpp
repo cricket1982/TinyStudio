@@ -130,6 +130,22 @@ JFN(void, setLfo)(JNIEnv *, jclass, jint i, jint wave, jfloat rate, jboolean syn
     Lfo &L = gEngine->lfos[i];
     L.wave = std::clamp(wave, 0, 6); L.rate = clampf(rate, 0.f, 1.f); L.sync = sync; L.retrig = retrig;
 }
+/** LFO page view: per LFO [phase, value, then what each of the 3 destinations currently gets (0..1, -1 = none)] */
+JFN(void, lfoView)(JNIEnv *env, jclass, jfloatArray out) {
+    if (!gEngine) return;
+    float v[kLfos * 5];
+    for (int k = 0; k < kLfos; ++k) {
+        Lfo &L = gEngine->lfos[k];
+        v[k * 5] = gEngine->lfoPhase[k].load(); v[k * 5 + 1] = gEngine->lfoVal[k].load();
+        for (int d = 0; d < 3; ++d) {
+            int dst = L.dest[d]; float e = -1.f;
+            if (dst >= 0 && dst < kTracks * kDestStride) { int pi = dst % kDestStride; if (pi < kTrackParams) e = gEngine->tracks[dst / kDestStride].eff[pi]; }
+            else if (dst >= 1000 && dst < 1000 + kMasterParams) e = gEngine->masterEff(dst - 1000);
+            v[k * 5 + 2 + d] = e;
+        }
+    }
+    env->SetFloatArrayRegion(out, 0, std::min((jsize)(kLfos * 5), env->GetArrayLength(out)), v);
+}
 JFN(void, setLfoDest)(JNIEnv *, jclass, jint i, jint slot, jint dest, jfloat depth) {
     if (!gEngine || i < 0 || i >= kLfos || slot < 0 || slot > 2) return;
     Lfo &L = gEngine->lfos[i];
